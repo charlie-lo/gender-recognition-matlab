@@ -317,6 +317,11 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
             testCase.verifyTrue(isfile(fullfile(folder, "baseline", "mean-roc.png")));
             testCase.verifyTrue(isfile(fullfile(folder, "nested", "fold-roc.pdf")));
             testCase.verifyTrue(isfile(fullfile(folder, "baseline-vs-nested.pdf")));
+            for stage = ["baseline", "nested"]
+                png = imread(fullfile(folder, stage, "model-complexity.png"));
+                testCase.verifyGreaterThan(nnz(png < 128), 0);
+                testCase.verifyTrue(isfile(fullfile(folder, stage, "model-complexity.pdf")));
+            end
             testCase.verifyFalse(isfolder(fullfile(folder, "independent")));
         end
 
@@ -488,6 +493,7 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
             [log, figures] = scriptedMenu(config, ["13", "1", "0"]);
             testCase.assertTrue(isfield(figures.LastResult, 'FigureDirectory'), log);
             testCase.verifyTrue(isfile(fullfile(figures.LastResult.FigureDirectory, "baseline", "mean-roc.png")));
+            testCase.verifyTrue(isfile(fullfile(figures.LastResult.FigureDirectory, "baseline", "model-complexity.pdf")));
         end
 
         function frozenRecommendationMustMatchTheModelConfigurations(testCase)
@@ -707,6 +713,371 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
             testCase.verifyFalse(any(contains(names, ["imread", "fitPipeline", ...
                 "run_cross_validation", "run_final_training", "run_independent_testing"])));
             testCase.verifyEqual(testCase.fileList(), before);
+        end
+    end
+
+    methods (Test)
+        function chartProvenanceSeparatesStageAndDataScope(testCase)
+            config = testCase.options();
+            [~, result] = capturedDemo("quick", config);
+            for pair = {"Baseline", "Baseline CV"; "Nested", "Nested outer CV"}.'
+                run = result.(pair{1});
+                pages = demoPresentation.evaluationPages(run, pair{1});
+                for page = pages
+                    testCase.verifyTrue(startsWith(page.ExportTitle, pair{2} + " - "));
+                    testCase.verifyTrue(contains(page.Note(1), "Synthetic fixture training dataset"));
+                    testCase.verifyTrue(contains(page.Note(1), run.Metadata.Dataset.NumImages + " images"));
+                    testCase.verifyTrue(contains(page.Note(1), numel(run.Folds) + " outer validation folds"));
+                end
+            end
+            % Course-profile and official metadata fixtures exercise labels only.
+            course = result.Baseline;
+            course.Metadata.Dataset.MatchesExpectedProfile = true;
+            [stage, scope] = demoPresentation.cvProvenance(course);
+            testCase.verifyEqual(stage, "Baseline CV");
+            testCase.verifyTrue(startsWith(scope, "Course-profile training dataset"));
+            official = struct('OfficialEvaluation', true, 'BatchSize', 100);
+            [stage, source] = demoPresentation.independentProvenance(official.OfficialEvaluation, official.BatchSize);
+            testCase.verifyEqual(stage, "Official independent testing");
+            testCase.verifyEqual(source, "100 evaluated images | frozen final models");
+
+            models = demoPresentation.modelPages(result.Final, loadFinalModels(testCase.Final));
+            testCase.verifyEqual(models(2).ExportTitle, "Final full-training models - Training time");
+            testCase.verifyTrue(contains(models(2).Note(1), "Synthetic fixture training dataset"));
+            testCase.verifyTrue(contains(models(2).Note(1), result.Final.NumTrainingSamples + " images"));
+        end
+
+        function standaloneExportsRetainScalarAndMultilineHeadings(testCase)
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            previous = get(groot, 'DefaultFigureDeleteFcn');
+            testCase.addTeardown(@() set(groot, 'DefaultFigureDeleteFcn', previous));
+            caption = strings(0,1);
+            heading = "";
+            set(groot, 'DefaultFigureDeleteFcn', @inspect);
+            page = demoPresentation.page("Export probe", [1 1], @(ax) plot(ax, 1:3), "Scalar provenance");
+            demoPresentation.exportPage(page, folder.Folder, "scalar");
+            testCase.verifyEqual(heading, "Export probe");
+            testCase.verifyEqual(caption, "Scalar provenance");
+            page = demoPresentation.withProvenance(page, "Synthetic fixture", ...
+                ["First provenance line"; "Second provenance line"]);
+            demoPresentation.exportPage(page, folder.Folder, "multiline");
+            testCase.verifyEqual(heading, "Synthetic fixture - Export probe");
+            testCase.verifyEqual(caption, ["First provenance line"; "Second provenance line"; "Scalar provenance"]);
+            scalar = imread(fullfile(folder.Folder, "scalar.png"));
+            multiline = imread(fullfile(folder.Folder, "multiline.png"));
+            testCase.verifyFalse(isequal(scalar, multiline));
+            for name = ["scalar", "multiline"]
+                file = fopen(fullfile(folder.Folder, name + ".pdf"), 'rb');
+                testCase.assertGreaterThan(file, 0);
+                closePDF = onCleanup(@() fclose(file));
+                testCase.verifyEqual(char(fread(file, 5, 'uint8').'), '%PDF-');
+                clear closePDF
+            end
+
+            function inspect(fig, ~)
+                layout = findall(fig, 'Type','tiledlayout');
+                heading = string(layout.Title.String);
+                caption = reshape(string(layout.Subtitle.String), [], 1);
+            end
+        end
+
+        function cvComplexityMatchesVerifiedFoldRecords(testCase)
+            styles = demoPresentation.style();
+            fields = ["NumFeatures", "NumClassifierParameters", "CombinedParameterCount"];
+            fig = figure('Visible','off');
+            testCase.addTeardown(@() delete(fig));
+            for directory = [testCase.Baseline, testCase.Nested]
+                run = loadCrossValidationRun(directory);
+                page = demoPresentation.cvComplexityPage(run);
+                clf(fig);
+                layout = tiledlayout(fig, 1, 3);
+                ax = [nexttile(layout), nexttile(layout), nexttile(layout)];
+                page.Draw(ax);
+                testCase.verifyEqual(page.Table.Method, styles.Names.');
+                for k = 1:numel(fields)
+                    testCase.verifyEqual(string(ax(k).XTickLabel(:)), styles.ShortNames.');
+                    for m = 1:4
+                        records = run.Records([run.Records.Method] == styles.Methods(m));
+                        values = [records.(fields(k))];
+                        mark = findobj(ax(k), 'Tag','cv-fold-range','XData',m);
+                        testCase.assertNumElements(mark, 1);
+                        testCase.verifyEqual(mark.YData, median(values));
+                        testCase.verifyEqual(mark.YData-mark.YNegativeDelta, min(values));
+                        testCase.verifyEqual(mark.YData+mark.YPositiveDelta, max(values));
+                    end
+                end
+            end
+        end
+
+        function cvComplexityHandlesVaryingTiedZeroAndMissingCounts(testCase)
+            run = loadCrossValidationRun(testCase.Baseline);
+            run.Summary.FoldClassifierParameters = [2 4 9 4 NaN; 4 4 4 4 4; nan(1,5); 0 0 0 0 0];
+            run.Summary = removevars(run.Summary, ["FoldCombinedParameters", "FoldNormalizationParameters"]);
+            page = demoPresentation.cvComplexityPage(run);
+            fig = figure('Visible','off');
+            testCase.addTeardown(@() delete(fig));
+            layout = tiledlayout(fig, 1, 3);
+            ax = [nexttile(layout), nexttile(layout), nexttile(layout)];
+            page.Draw(ax);
+            marks = findobj(ax(2), 'Tag','cv-fold-range');
+            testCase.verifyNumElements(marks, 3);
+            first = findobj(marks, 'XData', 1);
+            tied = findobj(marks, 'XData', 2);
+            zero = findobj(marks, 'XData', 4);
+            testCase.verifyEqual([first.YData tied.YData zero.YData], [4 4 0]);
+            testCase.verifyEqual([first.YNegativeDelta first.YPositiveDelta], [2 5]);
+            testCase.verifyEqual([tied.YNegativeDelta tied.YPositiveDelta], [0 0]);
+            testCase.verifyEqual(ax(2).YScale, 'linear');
+            testCase.verifyEmpty(findobj(ax(3), 'Tag','cv-fold-range'));
+            testCase.verifyEqual(page.Table.("Combined parameters"), repmat("Unavailable", 4, 1));
+        end
+
+        function completedSyntheticIndependentChartsCarryOnlySafeProvenance(testCase)
+            attempt = run_independent_testing(testCase.Final, testCase.Testing, ...
+                GeneratePlots=false, OutputDirectory=fullfile(testCase.Work, "export-test"));
+            config = testCase.options();
+            config.IndependentAttempt = attempt.OutputDirectory;
+            config.TestingPath = fullfile(testCase.Work, "absent-holdout");
+            [~, results] = capturedDemo("complete", config);
+            pages = demoPresentation.evaluationPages(results.Independent, "independent");
+            for page = pages(~arrayfun(@(p) isempty(p.Draw), pages))
+                testCase.verifyTrue(startsWith(page.ExportTitle, "Synthetic independent testing"));
+                testCase.verifyTrue(any(contains(page.Note, results.Independent.NumEvaluationSamples + " evaluated images")));
+                testCase.verifyFalse(any(contains(page.Note, results.Independent.TestingPath)));
+            end
+        end
+
+        function optionSevenExposesBothComplexityPages(testCase)
+            config = testCase.options();
+            config.ShowFigures = true;
+            config.DiscoverDefaultRuns = false;
+            capture = @() findall(groot, 'Type', 'figure', 'Name', 'Inspect cross-validation');
+            testCase.addTeardown(@() delete(capture()));
+            [~, result] = scriptedMenu(config, ["7", "3", "0"]);
+            testCase.assertEqual(result.LastResult.Baseline.OutputDirectory, testCase.Baseline);
+            fig = capture();
+            testCase.assertNumElements(fig, 1);
+            fig.Visible = 'off';
+            selector = findall(fig, 'Tag','demo-page-selector');
+            for stage = ["Baseline", "Nested"]
+                selector.Value = stage + " CV Model Complexity";
+                selector.ValueChangedFcn(selector, []);
+                testCase.verifyNumElements(findall(fig, 'Tag','cv-fold-range'), 12);
+            end
+        end
+
+        function plottedCVValuesFollowSavedRecords(testCase)
+            run = loadCrossValidationRun(testCase.Baseline);
+            run.Context = "Synthetic CV";
+            pages = demoPresentation.evaluationPages(run, "Baseline");
+            fig = figure('Visible','off');
+            testCase.addTeardown(@() delete(fig));
+            layout = tiledlayout(fig, 2, 2);
+            ax = [nexttile(layout), nexttile(layout), nexttile(layout), nexttile(layout)];
+            pages(1).Draw(ax(1:2));
+            styles = demoPresentation.style();
+            testCase.verifyEqual(styles.Methods, run.Methods);
+            accuracy = findobj(ax(1), 'Type', 'bar');
+            auc = findobj(ax(2), 'Type', 'bar');
+            testCase.verifyEqual(accuracy.YData(:), 100*run.Summary.MeanAccuracy);
+            testCase.verifyEqual(auc.YData(:), run.Summary.MeanAUC);
+            testCase.verifyEqual(accuracy.CData, styles.Colors);
+            testCase.verifyEqual(ax(1).YLim, [0 100]);
+            testCase.verifyEqual(ax(2).YLim, [0 1]);
+            variation = findall(ax(1), 'Type', 'errorbar');
+            testCase.verifyEqual(variation.YPositiveDelta(:), 100*std(run.Summary.FoldAccuracy,0,2));
+            for k = 1:4
+                cla(ax(k), 'reset');
+            end
+            pages(3).Draw(ax);
+            for k = 1:4
+                rows = run.Records([run.Records.Method] == styles.Methods(k));
+                expected = sum(reshape([rows.ConfusionMatrix], 2, 2, []), 3);
+                image = findobj(ax(k), 'Type', 'image');
+                testCase.verifyEqual(image.CData, expected);
+                testCase.verifyEqual(ax(k).YDir, 'reverse');
+                testCase.verifyEqual(string(ax(k).XLabel.String), "Predicted class");
+                testCase.verifyEqual(string(ax(k).YLabel.String), "Actual class");
+            end
+            for k = 1:2
+                cla(ax(k), 'reset');
+            end
+            pages(5).Draw(ax(1:2));
+            bars = findobj(ax(2), 'Type', 'bar');
+            testCase.verifyEqual(bars(1).YData(:), 1000*run.Summary.MeanMedianPipelineInferenceSeconds);
+            testCase.verifyEqual(bars(2).YData(:), 1000*run.Summary.MeanMedianClassifierInferenceSeconds);
+        end
+
+        function tiedAndMissingMetricsRemainUnchanged(testCase)
+            fig = figure('Visible','off');
+            testCase.addTeardown(@() delete(fig));
+            ax = axes(fig);
+            values = [0.75; 0.75; NaN; 0.75];
+            demoPresentation.methodBars(ax, values, "AUC", [0 1]);
+            art = findobj(ax, 'Type', 'bar');
+            testCase.verifyEqual(art.YData(:), values);
+            testCase.verifyEqual(ax.YLim, [0 1]);
+            cla(ax, 'reset');
+            demoPresentation.methodBars(ax, NaN(4,1), "Inference");
+            testCase.verifyEmpty(findobj(ax, 'Type', 'bar'));
+            testCase.verifyNotEmpty(findobj(ax, 'Type', 'text', 'String', 'Inference unavailable'));
+        end
+
+        function modelChartsUseVerifiedCountsAndFileSizes(testCase)
+            config = testCase.options();
+            [~, view] = capturedDemo("models", config);
+            pipelines = loadFinalModels(testCase.Final);
+            pages = demoPresentation.modelPages(view.Final, pipelines);
+            fig = figure('Visible','off');
+            testCase.addTeardown(@() delete(fig));
+            layout = tiledlayout(fig, 1, 3);
+            ax = [nexttile(layout), nexttile(layout), nexttile(layout)];
+            pages(1).Draw(ax);
+            bars = findobj(ax(1), 'Type', 'bar');
+            testCase.verifyEqual(bars.YData(:), view.Final.Summary.NumFeatures);
+            bars = findobj(ax(2), 'Type', 'bar');
+            testCase.verifyEqual(bars(1).YData(:), view.Final.Summary.CombinedParameterCount);
+            testCase.verifyEqual(bars(2).YData(:), view.Final.Summary.NumClassifierParameters);
+            bars = findobj(ax(3), 'Type', 'bar');
+            files = arrayfun(@(method) dir(fullfile(testCase.Final, "models", method + ".mat")), ...
+                view.Final.Summary.Method);
+            testCase.verifyEqual(bars.YData(:), [files.bytes].'/1024);
+            testCase.verifyEmpty(pages(3).Draw);
+            testCase.verifyTrue(contains(pages(3).Note, "Unavailable"));
+        end
+
+        function projectionDiagnosticsCheckFingerprintAndChecksum(testCase)
+            config = testCase.menuOptions("projection-diagnostics");
+            [~, menu] = scriptedMenu(config, ["3", "4", "0"]);
+            testCase.verifyTrue(isfield(menu.LastResult, 'LDA'));
+            run = loadCrossValidationRun(testCase.Baseline);
+            identity = struct('Digest', run.Metadata.Dataset.DecodedSHA256, 'SampleCount', run.Metadata.Dataset.NumImages);
+            [pca, note] = demoPresentation.diagnosticStore("load", config.OutputDirectory, "pca", identity);
+            testCase.assertNotEmpty(pca, note);
+            testCase.verifySize(pca.Coordinates, [identity.SampleCount 2]);
+            [lda, note] = demoPresentation.diagnosticStore("load", config.OutputDirectory, "lda", identity);
+            testCase.assertNotEmpty(lda, note);
+            testCase.verifySize(lda.Coordinates, [identity.SampleCount 1]);
+            alien = identity;
+            alien.Digest = repmat('a', 1, 64);
+            [unknown, note] = demoPresentation.diagnosticStore("load", config.OutputDirectory, "pca", alien);
+            testCase.verifyEmpty(unknown);
+            testCase.verifyTrue(contains(note, "another training dataset"));
+            files = dir(fullfile(config.OutputDirectory, "diagnostics", "pca-*", "projection.mat"));
+            writelines("invalid fixture", fullfile(files.folder, files.name));
+            [invalid, note] = demoPresentation.diagnosticStore("load", config.OutputDirectory, "pca", identity);
+            testCase.verifyEmpty(invalid);
+            testCase.verifyTrue(contains(note, "corrupt"));
+        end
+
+        function dashboardBrowsesOfflineAndHandlesImageSelection(testCase)
+            config = testCase.options();
+            config.TrainingPath = fullfile(testCase.Work, "absent-training");
+            config.TestingPath = fullfile(testCase.Work, "absent-holdout");
+            config.OutputDirectory = fullfile(testCase.Work, "dashboard-output");
+            config.ShowFigures = true;
+            config.Verbosity = "summary";
+            config.ImagePicker = @pick;
+            count = 0;
+            tag = 'gender-recognition-dashboard';
+            testCase.addTeardown(@() delete(findall(groot,'Type','figure','Tag',tag)));
+            files = testCase.fileList();
+            profile clear
+            profile on
+            stop = onCleanup(@() profile('off'));
+            [~, result] = capturedDemo("complete", config);
+            first = findall(groot,'Type','figure','Tag',tag);
+            testCase.assertNumElements(first, 1);
+            first.Visible = 'off';
+            group = findall(first,'Type','uitabgroup');
+            tabs = group.Children;
+            testCase.verifyEqual(string({tabs.Title}), ["Overview","Feature Extraction", ...
+                "Baseline Cross-Validation","Nested Cross-Validation","Final Models", ...
+                "Single Image Prediction","Independent Testing"]);
+            for tab = tabs(:).'
+                group.SelectedTab = tab;
+                group.SelectionChangedFcn(group, struct('NewValue',tab));
+                testCase.verifyEmpty(findall(tab, 'Tag', 'demo-render-error'), tab.Title);
+            end
+            nestedViews = findall(tabs(4), 'Tag','demo-page-selector');
+            testCase.verifyTrue(any(string(nestedViews.Items) == "Inner-fold candidate performance"));
+            for tab = tabs(3:4).'
+                charts = findall(tab, 'Tag','demo-page-selector');
+                testCase.verifyTrue(any(string(charts.Items) == "Model Complexity"));
+                charts.Value = 'Model Complexity';
+                charts.ValueChangedFcn(charts, []);
+                testCase.verifyNumElements(findall(tab, 'Tag','cv-fold-range'), 12);
+            end
+            selector = findall(tabs(2), 'Tag','demo-page-selector');
+            selector.Value = 'PCA class projections';
+            selector.ValueChangedFcn(selector, []);
+            missing = findall(tabs(2), 'Type','uitextarea');
+            testCase.verifyTrue(contains(string(missing.Value), "option 3"));
+            testCase.verifyEqual(result.Independent.Status, "unavailable");
+            testCase.verifyEqual(testCase.fileList(), files);
+            info = profile('info');
+            clear stop
+            forbiddenFunctions = ["fitPCA", "fitLDA", "fitPipeline", "benchmarkPipelineFit", ...
+                "benchmarkPipelineInference", "selectPipelineConfig", "crossValidatePipelines", "run_independent_testing"];
+            testCase.verifyFalse(any(contains(string({info.FunctionTable.FunctionName}), forbiddenFunctions)));
+
+            select = findall(tabs(6), 'Tag', 'demo-select-image');
+            notes = findall(tabs(6), 'Tag', 'demo-image-status');
+            select.ButtonPushedFcn(select, []);
+            testCase.verifyTrue(contains(string(notes.Text), "cancelled"));
+            select.ButtonPushedFcn(select, []);
+            testCase.verifyTrue(contains(string(notes.Text), "Could not read"));
+            select.ButtonPushedFcn(select, []);
+            predictions = findall(tabs(6), 'Tag', 'demo-image-predictions');
+            testCase.verifySize(predictions.Data, [4 4]);
+            testCase.verifyEqual(predictions.Data.("Score type"), ["Bayes log-posterior odds"; ...
+                "Bayes log-posterior odds"; "MLP logit"; "MLP logit"]);
+            testCase.verifyNumElements(findall(tabs(6), 'Type', 'image'), 2);
+            [~, ~] = capturedDemo("complete", config);
+            second = findall(groot,'Type','figure','Tag',tag);
+            testCase.verifyFalse(isvalid(first));
+            testCase.assertNumElements(second, 1);
+            close(second);
+            testCase.verifyEmpty(findall(groot,'Type','figure','Tag',tag));
+
+            function file = pick(~, ~)
+                count = count + 1;
+                paths = ["", fullfile(testCase.Work, "bad-image.png"), testCase.Image];
+                file = paths(count);
+            end
+        end
+
+        function verbosityControlsTextWithIdenticalReturnedData(testCase)
+            config = testCase.options();
+            config.Verbosity = "summary";
+            [summary, concise] = capturedDemo("quick", config);
+            config.Verbosity = "detailed";
+            [details, detailed] = capturedDemo("quick", config);
+            config.Verbosity = "debug";
+            [diagnostics, debug] = capturedDemo("quick", config);
+            testCase.verifyEqual(concise, detailed);
+            testCase.verifyEqual(debug, detailed);
+            testCase.verifyFalse(contains(summary, "CombinedParameters"));
+            testCase.verifyFalse(contains(summary, "Local bundle:"));
+            testCase.verifyTrue(contains(details, "frozen settings"));
+            testCase.verifyTrue(contains(diagnostics, "SHA-256:"));
+            testCase.verifyGreaterThan(strlength(string(details)), strlength(string(summary)));
+        end
+
+        function invalidOptionalSearchLeavesOuterResultsAvailable(testCase)
+            config = testCase.menuOptions("optional-search");
+            config.NestedRun = fullfile(testCase.Work, "nested-with-damaged-search");
+            config.Verbosity = "detailed";
+            copyRun(testCase.Nested, config.NestedRun);
+            searchPath = fullfile(config.NestedRun, "hyperparameter-search.json");
+            writelines("not valid JSON", searchPath);
+            [log, menu] = scriptedMenu(config, ["6", "1", "0"]);
+            testCase.verifyTrue(contains(log, "Optional hyperparameter search evidence is invalid"));
+            testCase.verifyEqual(menu.LastResult.Nested.Summary, loadCrossValidationRun(testCase.Nested).Summary);
+            delete(searchPath);
+            [log, menu] = scriptedMenu(config, ["6", "1", "0"]);
+            testCase.verifyTrue(contains(log, "Optional hyperparameter-search.json is missing"));
+            testCase.verifyEqual(menu.LastResult.Nested.Status, "complete");
         end
     end
 
