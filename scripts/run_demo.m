@@ -5,7 +5,9 @@ function demo = run_demo(action, options)
 arguments
     action (1,1) string {mustBeMember(action, ["menu", "quick", "results", ...
         "baseline", "train", "models", "image", "independent-status", ...
-        "independent", "figures", "nested", "complete"])} = "menu"
+        "independent", "figures", "nested", "complete", "full"])} = "menu"
+    options.PipelineRun (1,1) string = ""
+    options.FullMode (1,1) string {mustBeMember(options.FullMode, ["reuse","resume","rebuild"])} = "reuse"
     options.TrainingPath (1,1) string = "train"
     options.TestingPath (1,1) string = "test"
     options.BaselineRun (1,1) string = ""
@@ -37,7 +39,9 @@ if options.ShowFigures && ~usejava('awt')
 end
 assert(options.Synthetic || isempty(fieldnames(options.SyntheticCVOverrides)), ...
     'genderRecognition:DemoDataScope', 'CV fixture overrides require Synthetic=true.');
-if action == "menu"
+if action == "full"
+    demo = demoFullPipeline(options, @execute);
+elseif action == "menu"
     demo = demoMenu(options, @execute);
 elseif action == "complete"
     demo = demoMenu(options, @execute, "complete");

@@ -54,13 +54,40 @@ run_demo;
 | 4 — Final Models | **8** Train final models · **9** Verify and inspect saved models |
 | 5 — Testing and Evaluation | **10** Classify one local image · **11** Check independent testing status · **12** Run independent testing |
 | 6 — Presentation | **13** Display and export experimental figures · **14** Run complete demonstration |
-| 7 — Result Management | **15** Manage and reset experiment results |
+| 7 — Result Management | **15** Manage and reset experiment results · **16** Run full experiment pipeline |
 | Exit | **0** Exit |
 
-- **First experiment** — Choose **5 → 6 → 8 → 14**. Confirm the start of each new computation. Baseline and nested CV can run independently. Option 8 needs the training dataset and compatible baseline and nested runs with the saved training-only recommendations. Options 1–4 are optional analyses. Option 7 can inspect baseline, nested, or a compatible pair.
+- **Manual stage selection** — Choose **5 → 6 → 8 → 14**. Confirm the start of each new computation. Baseline and nested CV can run independently. Option 8 needs the training dataset and compatible baseline and nested runs with the saved training-only recommendations. Options 1–4 are optional analyses. Option 7 can inspect baseline, nested, or a compatible pair.
 - **Later presentations** — Choose **14**. On the desktop, the verified selection opens in one resizable dashboard. Use each tab's chart selector to switch views. Running option 14 again refreshes the dashboard from the selected artifacts and closes the previous dashboard. Closing the dashboard leaves the Command Window menu available.
 - **Local image** — Choose **10** or **Select Image** in the dashboard. The desktop shows the original and the preprocessing used by the first model, plus four labels, raw scores and score types. You can select another image in the dashboard after cancelling or encountering a read error. In the text menu, enter a path or press Enter to cancel when the graphical picker is unavailable.
 - **Independent testing** — Choose **11** to see the status or saved results for the verified models. Choose **12** to reuse a compatible completed evaluation or confirm a new one when the official holdout becomes available. With the holdout unavailable, CV and model demonstration still work, and unavailable independent metrics remain pending.
+
+### Build or resume a complete experiment
+
+Choose **16**, then **1** (or Enter). The nine stages validate the training set, prepare grouped folds, save full-training PCA and LDA diagnostics, run baseline and nested CV, fit four final models from the verified recommendations, check the independent set, export PNG/PDF figures and present the results. CV fits its own preprocessing and projections inside each training split.
+
+| Mode | Use |
+| --- | --- |
+| **1 · Reuse** | Validate fingerprints, settings, source and artifacts. Compute missing or incompatible stages. |
+| **2 · Resume** | After a failure, fix the reported cause and resume the newest compatible incomplete run with the same paths. Verified stage outputs remain available. |
+| **3 · Rebuild** | Confirm a fresh run, for example after replacing the training data. Earlier output directories remain available. |
+
+Each run writes its configuration, manifest and summary to a new directory under `OutputDirectory/full-pipeline`. The manifest records stage status, timings, artifact paths, checksums and errors. Keep the referenced directories together when backing up results.
+
+With an absent holdout, stage 7 records **Skipped**. An invalid or overlapping holdout causes a failure. Retrospective evaluation requires the existing explicit testing command. After restarting MATLAB, use the same training, testing and output paths. Option **14** verifies the saved experiment and opens its dashboard. The interactive menu lists matching runs when there are several. Batch replay selects the newest compatible run, or accepts an explicit `PipelineRun`.
+
+```matlab
+setup;
+d = run_demo("full", TrainingPath="train", TestingPath="test", ...
+    OutputDirectory="results/rehearsal", FullMode="rebuild", ShowFigures=false);
+run_demo("complete", OutputDirectory="results/rehearsal", PipelineRun=d.PipelineDirectory);
+```
+
+For an unattended retry from the repository root:
+
+```sh
+matlab -batch "setup; run_demo('full', OutputDirectory='results/rehearsal', FullMode='resume', ShowFigures=false)"
+```
 
 ### Charts by menu option
 

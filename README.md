@@ -11,7 +11,7 @@ setup;
 run_demo;
 ```
 
-For a first experiment, use **5 → 6 → 8 → 14**. For a presentation with compatible saved runs, go directly to **14**. MATLAB opens one seven-tab dashboard with CV charts, feature diagnostics, frozen models, local image prediction, and independent testing status. The menu offers numbered choices when several artifacts match. Project Status reports which stages are ready, including when the official holdout is unavailable.
+For a first experiment, choose **16 → 1** to validate the data, fit the four methods, and export the figures. For a presentation with compatible saved runs, go directly to **14**. MATLAB opens one seven-tab dashboard with CV charts, feature diagnostics, frozen models, local image prediction, and independent testing status. The menu offers numbered choices when several artifacts match. Project Status reports which stages are ready, including when the official holdout is unavailable.
 
 Select **13** to preview and export PNG/PDF charts in a new local `results/demo/figures-*` directory. Select **3** or **4** to save PCA or LDA projection diagnostics for offline viewing. Use `run_demo("menu", Verbosity="detailed")` for fold tables and configurations, or `Verbosity="debug"` for compatibility and error diagnostics. Interactive sessions default to `"summary"`. Batch actions accept `ShowFigures=false` and explicit saved artifact paths.
 
@@ -21,7 +21,7 @@ For `DemoArtifactMismatch`, first check the training path, images, and selected 
 
 繁體中文：選 **14** 開啟七頁籤儀表板，選 **13** 預覽並匯出 PNG／PDF。選 **3**、**4** 可保存供離線展示使用的投影診斷。預設在 Command Window 顯示重點摘要，逐折數值、設定和除錯資訊可透過 `Verbosity` 查閱。
 
-在 MATLAB 切換到儲存庫根目錄後執行上述指令。首次建立實驗依序選 **5 → 6 → 8 → 14**。已有相容結果時，直接選 **14**。Project Status 顯示訓練資料、已驗證的實驗與模型，以及獨立測試狀態。多份相容產物可用編號選擇，新運算須明確確認。正式測試集缺少時仍可完整展示可用成果。
+在 MATLAB 切換到儲存庫根目錄後執行上述指令。首次建立實驗選 **16 → 1**。下次重開 MATLAB 可直接選 **14**。已有相容結果時，直接選 **14**。Project Status 顯示訓練資料、已驗證的實驗與模型，以及獨立測試狀態。多份相容產物可用編號選擇，新運算須明確確認。正式測試集缺少時仍可完整展示可用成果。
 
 | Stage / 階段 | Menu / 選單 |
 | --- | --- |
@@ -30,7 +30,10 @@ For `DemoArtifactMismatch`, first check the training path, images, and selected 
 | Cross-validation / 交叉驗證 | **5** Baseline CV · **6** Nested CV and search · **7** Inspect results |
 | Final models / 最終模型 | **8** Train · **9** Verify and inspect |
 | Testing and evaluation / 測試與評估 | **10** Select a local image · **11** Independent testing status · **12** Run or reuse independent testing |
-| Presentation / 展示 | **13** Display and export figures · **14** Complete Demonstration · **0** Exit |
+| Presentation / 展示 | **13** Display and export figures · **14** Complete Demonstration |
+| Experiment management / 實驗管理 | **15** Manage and reset experiment results · **16** Full experiment pipeline · **0** Exit |
+
+For headless execution use `matlab -batch "setup; run_demo('full', ShowFigures=false)"`. Logs and artifact paths are saved under `results/demo/full-pipeline/run-*`.
 
 Options 1–4 are optional diagnostics. Option 10 opens a local file picker. Existing batch actions, including `quick`, remain available, and `nested` and `complete` can also run without the menu. 選項 1–4 是選用分析，選項 10 可開啟本機圖片選擇視窗。既有批次動作（含 `quick`）仍可使用，並新增 `nested` 和 `complete`。
 

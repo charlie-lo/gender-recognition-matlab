@@ -33,7 +33,7 @@ while true
     refresh();
     showStatus();
     showMenu();
-    menuChoice = readChoice('Choice: ', 15);
+    menuChoice = readChoice('Choice: ', 16);
     if menuChoice == 0
         for selectorIndex = 1:4
             result.(selectors(selectorIndex)) = selected(selectorIndex);
@@ -225,7 +225,30 @@ end
                 select(3, model.Path);
             case 13
                 output = figures();
+            case 16
+                fprintf(['Full Experiment Pipeline\n1. Reuse compatible results (default)\n' ...
+                    '2. Resume incomplete pipeline\n3. Full rebuild from scratch\n0. Return to main menu\n']);
+                modes = ["reuse","resume","rebuild"];
+                mode = readChoice('Pipeline mode [1]: ', 3, 1);
+                if mode == 0
+                    cancel();
+                end
+                current = options;
+                current.FullMode = modes(mode);
+                if mode == 3
+                    fprintf('Recompute every stage in new output directories and keep previous results.\n');
+                    if readChoice('1. Confirm full rebuild   0. Cancel: ', 1) == 0
+                        cancel();
+                    end
+                end
+                output = demoFullPipeline(current, execute);
+                selected = string({output.Manifest.Stages(4:7).Path});
             case 14
+                [found, saved] = selectPipeline();
+                if found
+                    output = saved;
+                    return
+                end
                 rows = chooseSet(1:3, sets(1:3, selected));
                 baseline = catalog{1}(rows(1));
                 nested = catalog{2}(rows(2));
@@ -279,6 +302,75 @@ end
         pinned(pinned ~= "" & ~isfolder(pinned)) = "";
         selected(selected ~= "" & ~isfolder(selected)) = "";
         last = struct();
+    end
+
+    function [found, demo] = selectPipeline()
+        found = false;
+        demo = struct();
+        history = pipelineHistory(options.OutputDirectory);
+        explicit = options.PipelineRun ~= "";
+        if explicit
+            path = finalInternal.resolvePath(options.PipelineRun);
+            history = history(cellfun(@(m) strcmp(m.RunDirectory, path), history));
+        end
+        candidates = {};
+        if ~isempty(history) && training.State == "Verified"
+            key = pipelineKey(options, training.Value, pipelineSource());
+            for i = 1:numel(history)
+                m = history{i};
+                if ~strcmp(m.Status, 'Completed') || ~strcmp(m.Key, key) || ...
+                        ~strcmp(m.TestingPath, options.TestingPath) || ~strcmp(m.TrainingPath, options.TrainingPath)
+                    continue
+                end
+                paths = string({m.Stages(4:7).Path});
+                if any(selected ~= "" & selected ~= paths)
+                    continue
+                end
+                try
+                    for k = 1:8
+                        record = m.Stages(k);
+                        if k == 7 && strcmp(record.Status, 'Skipped') && isempty(record.Path)
+                            continue
+                        end
+                        assert(any(string(record.Status) == ["Completed","Reused"]) && ...
+                            strcmp(pipelineArtifactDigest(string(record.Path)), record.Digest), ...
+                            'Missing or changed artifact at stage %d (%s).', k, record.Path);
+                    end
+                    candidates{end+1} = m; %#ok<AGROW>
+                catch cause
+                    fprintf(2, 'Skipping pipeline %s (%s).\n', m.RunDirectory, cause.message);
+                end
+            end
+        end
+        if isempty(candidates)
+            assert(~explicit, 'genderRecognition:PipelineSelection', 'The requested pipeline is unavailable or incompatible.');
+            return
+        end
+        idx = 1;
+        if numel(candidates) > 1
+            fprintf('Compatible completed pipelines (newest first):\n');
+            for k = 1:numel(candidates)
+                fprintf('%d. %s  %s\n', k, candidates{k}.Stages(9).EndedUTC, candidates{k}.RunDirectory);
+            end
+            if interactive
+                idx = readChoice('Choose pipeline [1], or 0 to cancel: ', numel(candidates), 1);
+                if idx == 0
+                    cancel();
+                end
+            end
+        end
+        m = candidates{idx};
+        try
+            demo = pipelinePresent(m, options, training.Value);
+            selected = string({m.Stages(4:7).Path});
+            found = true;
+        catch cause
+            if explicit
+                rethrow(cause);
+            end
+            fprintf(2, 'Pipeline %s could not be displayed (%s). Checking individual artifacts.\n', ...
+                m.RunDirectory, cause.message);
+        end
     end
 
     function output = runCV(stage)
@@ -740,9 +832,14 @@ end
             'Training data could not be verified. Check TrainingPath (%s). %s', options.TrainingPath, training.Detail);
     end
 
-    function value = readChoice(prompt, maximum)
+    function value = readChoice(prompt, maximum, default)
         while true
-            value = str2double(strip(string(options.MenuInput(prompt))));
+            entry = strip(string(options.MenuInput(prompt)));
+            if nargin == 3 && entry == ""
+                value = default;
+                return
+            end
+            value = str2double(entry);
             if isscalar(value) && isreal(value) && ismember(value, 0:maximum)
                 return
             end
@@ -784,6 +881,7 @@ fprintf('%s\n', ...
     "12. Run independent testing", "", ...
     "Stage 6 — Presentation", "", ...
     "13. Display and export experimental figures", "14. Run complete demonstration", "", ...
-    "Stage 7 - Result Management", "", "15. Manage and reset experiment results", "", ...
+    "Stage 7 - Result Management", "", "15. Manage and reset experiment results", ...
+    "16. Run full experiment pipeline", "", ...
     " 0. Exit", "", "============================================================");
 end

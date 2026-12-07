@@ -54,13 +54,40 @@ run_demo;
 | 4 — Final Models | **8** Train final models · **9** Verify and inspect saved models |
 | 5 — Testing and Evaluation | **10** Classify one local image · **11** Check independent testing status · **12** Run independent testing |
 | 6 — Presentation | **13** Display and export experimental figures · **14** Run complete demonstration |
-| 7 — Result Management | **15** Manage and reset experiment results |
+| 7 — Result Management | **15** Manage and reset experiment results · **16** Run full experiment pipeline |
 | 離開 | **0** Exit |
 
-- **首次建立實驗** — 依序選 **5 → 6 → 8 → 14**。開始每項新運算前須確認。基準與巢狀 CV 可以獨立執行。選項 8 需要訓練集、相容的兩份 CV，以及巢狀 CV 保存的訓練端選參建議。選項 1–4 為選用分析。選項 7 可單看基準、巢狀，或檢查相容的兩份結果。
+- **手動分階段執行** — 依序選 **5 → 6 → 8 → 14**。開始每項新運算前須確認。基準與巢狀 CV 可以獨立執行。選項 8 需要訓練集、相容的兩份 CV，以及巢狀 CV 保存的訓練端選參建議。選項 1–4 為選用分析。選項 7 可單看基準、巢狀，或檢查相容的兩份結果。
 - **後續成果展示** — 直接選 **14**。桌面會以單一可調整大小的儀表板顯示選定的已驗證成果。各頁以圖表選單切換視圖。再次選 14 會依目前選定成果刷新並關閉上一個儀表板。關閉儀表板後可繼續使用 Command Window 選單。
 - **單張影像** — 選 **10** 或儀表板上的 **Select Image**。桌面會顯示原圖、第一個模型的前處理結果、四種預測標籤、原始分數與分數類型。取消或讀檔失敗後，可在儀表板重新選圖。圖形選擇器不可用時可輸入本機路徑，或按 Enter 取消。
 - **獨立測試** — 選 **11** 查詢已驗證模型的測試狀態或已存結果。選 **12** 可重用相容的完成結果，或在取得正式保留集後確認新評估。缺少保留集時仍可展示 CV 和模型，尚未取得的獨立指標維持待補。
+
+### 建立完整實驗與中斷續跑
+
+首次選 **16 → 1**，或進入子選單後直接按 Enter。系統驗證訓練資料、建立分層及受試者分組的五折、儲存 PCA 與 Fisher LDA 診斷，再執行基準 CV、巢狀 CV、四個最終模型訓練與獨立測試，最後匯出 PNG／PDF 並展示。交叉驗證會在每個訓練分折內重新擬合特徵。
+
+| 模式 | 使用時機 |
+| --- | --- |
+| **1 · Reuse** | 核對資料指紋、設定、程式與產物，只補跑缺少或不相容的階段。 |
+| **2 · Resume** | 修正失敗原因後，以相同路徑續跑最近一次相容且未完成的實驗。 |
+| **3 · Full rebuild** | 更換資料集或想重新量測時選用。確認後重新運算，舊結果會保留。 |
+
+每次執行都會在 `OutputDirectory/full-pipeline` 建立新目錄，儲存設定、manifest 和摘要。Manifest 記錄各階段的狀態、耗時、實際路徑、校驗碼及失敗原因。備份時要一起保存 manifest 指向的產物目錄。
+
+缺少正式測試目錄時，第七階段記為 **Skipped**，圖表與展示照常完成。測試資料無效或和訓練影像重疊時會記錄失敗。回溯驗證需另外明確執行。重開 MATLAB 後沿用相同的資料與輸出路徑，選 **14** 即可讀取整組成果。有多組相容成果時，選單會列出清單。批次展示預設選最近一組，也可用 `PipelineRun` 指定。
+
+```matlab
+setup;
+d = run_demo("full", TrainingPath="train", TestingPath="test", ...
+    OutputDirectory="results/rehearsal", FullMode="rebuild", ShowFigures=false);
+run_demo("complete", OutputDirectory="results/rehearsal", PipelineRun=d.PipelineDirectory);
+```
+
+在專案根目錄以批次模式續跑：
+
+```sh
+matlab -batch "setup; run_demo('full', OutputDirectory='results/rehearsal', FullMode='resume', ShowFigures=false)"
+```
 
 ### 各選項的視覺化
 
