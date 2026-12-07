@@ -8,16 +8,16 @@ The course handout calls for final evaluation on 100 reserved images, 50 per cla
 
 ## Frozen configurations
 
-Issue #11 used a separate stratified and subject-grouped four-fold search over the full training set (seed 42, with 150 fit and 50 validation images per split). It ranked eligible candidates by mean AUC, then mean accuracy, using a tolerance of `1e-12` at each comparison, then by fewer mean combined parameters and predefined candidate order. The final training entry verifies the saved completed nested run against the decoded training fingerprint, the recorded final search and the documented configurations. A unique matching local run can be discovered under `results/cross-validation/nested/`. Set `NestedRun` explicitly to select the intended run when several match. If the recommendation artifact is unavailable, the workflow reconstructs the published settings and records the fallback. A disagreement in available evidence causes an error. [Issue #11 experiments](cross-validation-experiments.md)
+The full-training selection uses four stratified subject-grouped folds and seed 42. It ranks eligible candidates by mean AUC, then mean accuracy, using a tolerance of `1e-12` at each comparison, then by fewer mean combined parameters and predefined candidate order. For a replacement training dataset that satisfies the course training profile, set `NestedRun` to its completed nested run. Final training verifies the decoded training fingerprint, recorded fold membership and counts, and winning configurations. Missing or inconsistent evidence in an explicitly selected run causes an error. The default historical workflow can discover a unique matching Issue #11 run under `results/cross-validation/nested/` or fall back to the historical settings in the table. [Issue #11 experiments](cross-validation-experiments.md)
 
-| Method | Projection | Classifier |
+| Method | Historical course-training configuration | Configuration selected on the replacement dataset |
 |---|---|---|
-| PCA + Bayes | 10 principal components | Full covariance, empirical priors, ridge 0.01 |
-| LDA + Bayes | One Fisher LDA feature, ridge 0.01 | Shared covariance, empirical priors, ridge 0.01 |
-| PCA + MLP | 20 principal components | 16 tanh units |
-| LDA + MLP | One Fisher LDA feature, ridge 0.01 | 8 tanh units |
+| PCA + Bayes | 10 principal components, full covariance, Bayes ridge 0.01 | 40 principal components, full covariance, Bayes ridge 0.1 |
+| LDA + Bayes | One feature, Fisher ridge 0.01, shared covariance, Bayes ridge 0.01 | One feature, Fisher ridge 1, full covariance, Bayes ridge 0.01 |
+| PCA + MLP | 20 principal components, 16 tanh units | 40 principal components, 8 tanh units |
+| LDA + MLP | One feature, Fisher ridge 0.01, 8 tanh units | One feature, Fisher ridge 1, 16 tanh units |
 
-All methods use 64 × 64 unit-scale grayscale doubles. Both MLPs use training-fitted standardization, Glorot uniform initialization, seed 42 in a local `mt19937ar` stream, learning rate 0.01, momentum 0.9, 300 epochs, batch size 16, and L2 coefficient `1e-4`. The 4,096 input features are the flattened preprocessed pixels. Each pipeline fits every stage on the complete 200-image training set. The fixed MLP epoch budget uses no early stopping.
+Use the model bundle's `frozen-configurations.json` to check the settings for a particular run. In both runs, all methods use 64 × 64 unit-scale grayscale doubles, and both Bayes models use empirical priors. The MLPs use training-fitted standardization, Glorot uniform initialization, seed 42 in a local `mt19937ar` stream, learning rate 0.01, momentum 0.9, 300 epochs, batch size 16, and L2 coefficient `1e-4`. The 4,096 input features are the flattened preprocessed pixels. Each pipeline fits every stage on the complete 200-image training set. The fixed MLP epoch budget uses no early stopping.
 
 ## Run and reuse
 
@@ -31,7 +31,22 @@ matlab -wait -batch "setup; run_independent_testing('results/final-evaluation/ru
 
 Replace `run-REPLACE-ME` with the training command's reported run directory. In an active MATLAB session use `training = run_final_training("train");` and `run_independent_testing(training.OutputDirectory, "test");`. The combined entry is `run_final_evaluation("train", "test")`. For custom output use `OutputDirectory` with a local Git-ignored directory. `NestedRun` and `BaselineRun` optionally name the saved Issue #11 runs. An absent test folder produces `unavailable` and leaves official metrics pending. Rerun only the testing command once the course images arrive.
 
-For the Issue #13 demonstration, use `models = loadFinalModels(trainingRunDirectory);` followed by `[labels, scores] = predictPipeline(models(k), images);`. Model order follows the table above. For a single trusted file, use `loadPipelineModel(modelPath)`. Use `loadEvaluationResults` on the attempt's `evaluation-results.json` for recorded metrics, and use `plotIndependentTestRun(attemptDirectory, figureDirectory)` to rebuild figures from saved records. The comparison figure uses the saved fixed-baseline and nested-outer summaries when both are available. Final PCA + MLP has 20 components, and the nested outer fits had 10.
+Keep `test/` available for the official 100-image test. For retrospective validation, put the historical training images in a separate Git-ignored directory. Run baseline and nested CV on the replacement training data before training and evaluating the frozen bundle.
+
+```matlab
+setup;
+baseline = run_cross_validation("train", struct("Mode", "baseline"));
+nested = run_cross_validation("train", struct("Mode", "nested"));
+training = run_final_training("train", BaselineRun=baseline.OutputDirectory, NestedRun=nested.OutputDirectory);
+validation = run_independent_testing(training.OutputDirectory, "tmp/retrospective-validation", ...
+    EvaluationMode="retrospective");
+run_demo("menu", BaselineRun=baseline.OutputDirectory, NestedRun=nested.OutputDirectory, ...
+    FinalRun=training.OutputDirectory, IndependentAttempt=validation.OutputDirectory);
+```
+
+Retrospective validation accepts batches containing both classes, checks for exact decoded-image overlap and label conflicts, and records a separate evaluation stage. The default evaluation mode applies the official 50-per-class test profile.
+
+For the Issue #13 demonstration, use `models = loadFinalModels(trainingRunDirectory);` followed by `[labels, scores] = predictPipeline(models(k), images);`. Model order follows the table above. For a single trusted file, use `loadPipelineModel(modelPath)`. Use `loadEvaluationResults` on the attempt's `evaluation-results.json` for recorded metrics, and use `plotIndependentTestRun(attemptDirectory, figureDirectory)` to rebuild figures from saved records. The comparison figure uses the saved fixed-baseline and nested-outer summaries when both are available. In the historical Issue #11 runs, PCA + MLP used 10 components in the nested outer fits and 20 in the final fit.
 
 ## Bundle and integrity checks
 
