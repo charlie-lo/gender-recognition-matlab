@@ -26,6 +26,7 @@ arguments
     options.DiscoverDefaultRuns (1,1) logical = true
     options.MenuInput (1,1) function_handle = @readDemoInput
     options.ImagePicker (1,1) function_handle = @pickDemoImage
+    options.CancelRequested (1,1) function_handle = @() false
     options.SyntheticCVOverrides (1,1) struct = struct()
 end
 if options.Verbosity == ""
@@ -63,7 +64,10 @@ function value = readDemoInput(prompt)
 value = input(prompt, 's');
 end
 
-function demo = execute(action, options)
+function demo = execute(action, options, progress)
+if nargin < 3
+    progress = @showProgress;
+end
 demo = struct();
 switch action
     case {"quick", "results"}
@@ -102,7 +106,7 @@ switch action
         if action == "nested"
             field = "Nested";
         end
-        demo.(field) = run_cross_validation(options.TrainingPath, overrides, @showProgress);
+        demo.(field) = run_cross_validation(options.TrainingPath, overrides, progress);
         fprintf('Use %sRun to display this saved training-side run.\n', field);
     case "train"
         options.CVMode = "both";

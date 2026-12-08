@@ -24,11 +24,17 @@ end
 m = struct('SchemaVersion', 1, 'RunDirectory', directory, 'Mode', options.FullMode, ...
     'TrainingPath', options.TrainingPath, 'TestingPath', options.TestingPath, 'Key', "", ...
     'Status', "Running", 'FoldROC', options.FoldROC, 'Stages', stages);
-pipelineWrite(fullfile(directory, "pipeline-config.json"), rmfield(options, {'MenuInput','ImagePicker'}));
+pipelineWrite(fullfile(directory, "pipeline-config.json"), rmfield(options, {'MenuInput','ImagePicker','CancelRequested'}));
 cleanup = onCleanup(@() closeInterrupted(manifestFile));
 requested = [options.BaselineRun, options.NestedRun, options.FinalRun, options.IndependentAttempt];
 options.OutputDirectory = output;
 show = options.ShowFigures;
+window = gobjects(0);
+if show && usejava('desktop')
+    window = waitbar(0, 'Starting experiment', 'Name', 'Full experiment pipeline', ...
+        'CreateCancelBtn', @(button,~) delete(ancestor(button,'figure')));
+    windowCleanup = onCleanup(@() delete(window(isgraphics(window)))); %#ok<NASGU>
+end
 options.ShowFigures = false;
 options.CVMode = "both";
 detailed = options.Verbosity ~= "summary";
@@ -41,8 +47,8 @@ for stage = 1:9
     m.Stages(stage).Status = "Running";
     m.Stages(stage).StartedUTC = finalInternal.utcNow();
     pipelineWrite(manifestFile, m);
-    fprintf('[%d/9] %s | Running\n', stage, names(stage));
     try
+        progress(sprintf('[%d/9] %s | Running', stage, names(stage)));
         path = "";
         reason = "No verified compatible artifact.";
         state = "Completed";
@@ -128,7 +134,7 @@ for stage = 1:9
                     mode = ["baseline","nested"];
                     mode = mode(stage-3);
                     if path == ""
-                        result = execute(mode, options);
+                        result = execute(mode, options, @progress);
                         fields = ["Baseline","Nested"];
                         path = result.(fields(stage-3)).OutputDirectory;
                     end
@@ -146,7 +152,7 @@ for stage = 1:9
                         result = run_final_training(options.TrainingPath, Synthetic=options.Synthetic, ...
                             BaselineRun=options.BaselineRun, NestedRun=options.NestedRun, ...
                             RequireRecommendations=true, Benchmark=config.Benchmark, ...
-                            OutputDirectory=fullfile(output, "final-evaluation"), Progress=@(msg) fprintf('%s\n', msg));
+                            OutputDirectory=fullfile(output, "final-evaluation"), Progress=@progress);
                         path = result.OutputDirectory;
                     end
                     [info, pipelines] = pipelineCheckFinal(path, options, baseline, nested, identity);
@@ -159,9 +165,12 @@ for stage = 1:9
                     else
                         if path == ""
                             result = run_independent_testing(options.FinalRun, options.TestingPath, ...
-                                OutputDirectory=fullfile(output, "independent-test"), GeneratePlots=false);
+                                OutputDirectory=fullfile(output, "independent-test"), GeneratePlots=false, Progress=@progress);
                             path = result.OutputDirectory;
                             m.Stages(stage).Path = path;
+                            if strcmp(result.ErrorID, 'genderRecognition:DemoCancelled')
+                                error('genderRecognition:DemoCancelled', '%s', result.Reason);
+                            end
                             assert(result.Status == "complete", 'genderRecognition:DemoIndependentFailed', ...
                                 '%s [%s] at %s', result.Reason, result.ErrorID, path);
                         end
@@ -208,6 +217,16 @@ end
 demo.Manifest = m;
 fprintf('Completed in %.1f s | %d reused stages | independent testing: %s\nManifest: %s\n', ...
     sum([m.Stages.Seconds]), nnz([m.Stages.Status] == "Reused"), m.Stages(7).Status, manifestFile);
+
+    function progress(message)
+        if ~isempty(window)
+            drawnow;
+            assert(isgraphics(window), 'genderRecognition:DemoCancelled', 'Operation cancelled.');
+            waitbar((stage-1)/numel(names), window, message);
+        end
+        assert(~options.CancelRequested(), 'genderRecognition:DemoCancelled', 'Operation cancelled.');
+        fprintf('%s\n', message);
+    end
 
     function finishStage()
         m.Stages(stage).Seconds = toc(started);
@@ -364,6 +383,8 @@ if strcmp(m.Status, 'Running')
     if ~isempty(idx)
         m.Stages(idx).Status = 'Cancelled';
         m.Stages(idx).EndedUTC = finalInternal.utcNow();
+        started = datetime(m.Stages(idx).StartedUTC, 'InputFormat', "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", 'TimeZone', 'UTC');
+        m.Stages(idx).Seconds = max(0, seconds(datetime('now', 'TimeZone', 'UTC') - started));
         m.Stages(idx).Reason = 'Execution interrupted before publication.';
         m.Status = 'Cancelled';
         pipelineWrite(file, m);

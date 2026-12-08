@@ -176,6 +176,21 @@ classdef TestFullPipeline < matlab.unittest.TestCase
                 'genderRecognition:PipelineResume');
         end
 
+        function cancelsActiveRunAndReturnsToMenu(testCase)
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            options = fixtureOptions(string(folder.Folder));
+            args = namedargs2cell(options);
+            lda = fullfile(options.OutputDirectory,"full-pipeline","run-*","features","diagnostics","lda-*","diagnostic.json");
+            menu = run_demo("menu", args{:}, MenuInput=inputs(["16","1","0"]), ...
+                CancelRequested=@() ~isempty(dir(lda)));
+            testCase.verifyEmpty(fieldnames(menu.LastResult));
+            m = latestManifest(options.OutputDirectory);
+            testCase.verifyEqual(string(m.Status), "Cancelled");
+            testCase.verifyEqual(string({m.Stages(3:5).Status}), ["Completed","Cancelled","Pending"]);
+            testCase.verifyTrue(isfolder(m.Stages(3).Path));
+            testCase.verifyTrue(isfile(fullfile(m.RunDirectory,'pipeline-summary.json')));
+        end
+
         function keepsPipelineOutputOutsideDatasets(testCase)
             folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
             options = fixtureOptions(string(folder.Folder));

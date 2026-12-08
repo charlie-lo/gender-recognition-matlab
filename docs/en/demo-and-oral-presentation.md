@@ -72,6 +72,8 @@ Choose **16**, then **1** (or Enter). The nine stages validate the training set,
 | **2 · Resume** | After a failure, fix the reported cause and resume the newest compatible incomplete run with the same paths. Verified stage outputs remain available. |
 | **3 · Rebuild** | Confirm a fresh run, for example after replacing the training data. Earlier output directories remain available. |
 
+In the MATLAB desktop, select **Cancel** in the progress window to return to the menu at the next stage, CV fold or model checkpoint. Use **16 → 2** to resume. Batch callers can supply a `CancelRequested` function that returns true to request the same cancellation.
+
 Each run writes its configuration, manifest and summary to a new directory under `OutputDirectory/full-pipeline`. The manifest records stage status, timings, artifact paths, checksums and errors. Use **15** to preview the runs, archive them or restore them to their original paths. A manifest can refer to an earlier run or an explicitly selected artifact outside the output directory. Back up those external artifacts separately. On replay, **14** checks the referenced files and their dependencies before opening the dashboard.
 
 With an absent holdout, stage 7 records **Skipped**. An invalid or overlapping holdout causes a failure. Retrospective evaluation requires the existing explicit testing command. After restarting MATLAB, use the same training, testing and output paths. Option **14** verifies the saved experiment and opens its dashboard. The interactive menu lists matching runs when there are several. Batch replay selects the newest compatible run, or accepts an explicit `PipelineRun`.
