@@ -45,6 +45,8 @@ Options 1–4 are optional diagnostics. Option 10 opens a local file picker. Exi
 
 在 Windows 上以 MATLAB R2026a 驗證資料載入、影像前處理及測試，無需額外工具箱。將訓練 PNG 放在本機 `train/`，或提供其他本機路徑。從儲存庫根目錄執行 `setup`、`run_dataset_analysis` 及 `run_tests`。完整設定與介面請見[資料載入與前處理](docs/zh-TW/data-preprocessing.md)。
 
+資料集指紋、模型校驗碼與路徑檢查會呼叫 Java。在 MATLAB R2026b，請先設定相容的 OpenJDK。在 Command Window 執行 `disp(java.lang.System.getProperty("java.version"))` 可確認 MATLAB 能載入 Java。[MathWorks 相容版本表](https://www.mathworks.com/support/requirements/openjdk.html)
+
 執行 `setup; run_partition_analysis;` 可檢查本機訓練資料的五折切分、類別分布及受試者識別碼是否重疊。設定與共用索引請見[資料集分折](docs/zh-TW/dataset-partitioning.md)。
 
 執行 `setup; run_pca_analysis;` 可檢查本機訓練資料的 PCA 秩、保留維度及解釋變異。設定及逐折擬合範例請見 [PCA 特徵擷取](docs/zh-TW/pca-feature-extraction.md)。
@@ -84,7 +86,7 @@ This Pattern Recognition final project uses MATLAB to build a gender recognition
 
 ### MATLAB setup
 
-Dataset loading, preprocessing, partitioning, PCA, Fisher LDA, Gaussian Bayes, MLP, evaluation, and their tests were verified on Windows with MATLAB R2026a Update 5. These modules use base MATLAB.
+Dataset loading, preprocessing, partitioning, PCA, Fisher LDA, Gaussian Bayes, MLP, evaluation, and their tests were verified on Windows with MATLAB R2026a Update 5. These modules use base MATLAB. Dataset fingerprints, artifact checksums and path validation use Java. For MATLAB R2026b, configure a compatible OpenJDK and verify that `disp(java.lang.System.getProperty("java.version"))` prints a version in the Command Window. [MathWorks OpenJDK compatibility table](https://www.mathworks.com/support/requirements/openjdk.html)
 
 Place the local training PNGs directly in `train/`, or pass a different local directory to the analysis functions. Keep datasets, generated artifacts, and private metadata local.
 
