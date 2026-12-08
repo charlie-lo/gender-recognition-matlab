@@ -55,19 +55,27 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             testCase.verifyEqual(reused.FigureDirectory, done.FigureDirectory);
             replay = run_demo("menu", args{:}, MenuInput=inputs(["14","2","0"]));
             testCase.verifyEqual(replay.LastResult.Final.ManifestSHA256, done.Final.ManifestSHA256);
+            blockedPaths = {fileparts(which('run_cross_validation')), fileparts(which('run_final_training'))};
             clear cv fit plot
 
-            % Check the fresh-process contract using the same isolated synthetic output.
+            % A fresh MATLAB opens option 14 without a saved artifact selector.
             configPath = fullfile(root, "replay.mat");
-            options.PipelineRun = done.PipelineDirectory;
             expected = done.Final.ManifestSHA256;
-            save(configPath, 'options', 'expected');
-            code = sprintf(['cd(''%s''); setup; s=load(''%s''); a=namedargs2cell(s.options); ' ...
-                'd=run_demo("complete",a{:}); assert(d.Final.ManifestSHA256==s.expected);'], ...
+            save(configPath, 'options', 'expected', 'blockedPaths');
+            code = sprintf(['cd(''%s''); setup; s=load(''%s''); s.options.ShowFigures=usejava(''awt''); ' ...
+                'a=namedargs2cell(s.options); ' ...
+                'addpath(s.blockedPaths{:},''-begin''); ' ...
+                'd=run_demo("menu",a{:}, MenuInput=@replayInput); ' ...
+                'assert(d.LastResult.Final.ManifestSHA256==s.expected); ' ...
+                'if usejava(''awt''), h=findall(groot,''Tag'',''gender-recognition-dashboard''); ' ...
+                'assert(isscalar(h) && numel(findall(h,''Type'',''uitab''))==7); close(h); end'], ...
                 strrep(finalInternal.root(), '''', ''''''), strrep(configPath, '''', ''''''));
             % Pass the command through a script to avoid shell quoting of MATLAB expressions.
             runner = fullfile(root, "restart_check.m");
-            writelines(code, runner);
+            writelines([string(code); "function value = replayInput(prompt)"; "persistent shown"; ...
+                "if startsWith(prompt,'Choose pipeline'), value='1'; return; end"; ...
+                "assert(strcmp(prompt,'Choice: '),'Unexpected menu prompt: %s',prompt)"; ...
+                "if isempty(shown), shown=true; value='14'; else, value='0'; end"; "end"], runner);
             waitFlag = "";
             if ispc
                 waitFlag = "-wait";
@@ -75,7 +83,6 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             [status, log] = system(sprintf('"%s" %s -batch "run(''%s'')"', ...
                 fullfile(matlabroot, 'bin', 'matlab'), waitFlag, strrep(runner, '''', '''''')));
             testCase.verifyEqual(status, 0, log);
-            options = rmfield(options, 'PipelineRun');
 
             % Deleted artifacts invalidate a pinned manifest until their original bytes are restored.
             figures = dir(fullfile(done.FigureDirectory, '**', '*.png'));
@@ -85,8 +92,23 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             testCase.verifyError(@() run_demo("complete", args{:}, PipelineRun=done.PipelineDirectory), ...
                 'genderRecognition:PipelineSelection');
             movefile(backup, file);
+            management = {'TrainingPath',options.TrainingPath,'TestingPath',options.TestingPath, ...
+                'OutputDirectory',options.OutputDirectory,'Synthetic',true};
+            preview = reset_results("preview", management{:});
+            journals = preview.Runs([preview.Runs.Type] == "Full pipeline");
+            testCase.verifyEqual(nnz([journals.State] == "Compatible"), 2);
+            testCase.verifyTrue(any([journals.State] == "Incomplete"));
+            archive = reset_results("archive", management{:}, Confirmation="ARCHIVE");
+            testCase.assertTrue(archive.Changed);
+            testCase.verifyFalse(isfolder(done.PipelineDirectory));
+            testCase.verifyFalse(isfolder(done.FigureDirectory));
+            testCase.verifyError(@() run_demo("complete", args{:}, PipelineRun=done.PipelineDirectory), ...
+                'genderRecognition:PipelineSelection');
+            [~, name] = fileparts(archive.Archive);
+            restored = reset_results("restore", management{:}, Archive=name, Confirmation="RESTORE");
+            testCase.assertTrue(restored.Changed);
             replay = run_demo("complete", args{:}, PipelineRun=done.PipelineDirectory);
-            testCase.verifyEqual(replay.PipelineDirectory, done.PipelineDirectory);
+            testCase.verifyEqual(replay.Final.ManifestSHA256, done.Final.ManifestSHA256);
 
             % Rebuilding preserves every previously committed result.
             rebuilt = run_demo("full", args{:}, FullMode="rebuild");
@@ -107,6 +129,14 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             testCase.verifyEqual(tested.Independent.Status, "complete");
             testCase.verifyFalse(tested.Independent.OfficialEvaluation); % synthetic scope
             testCase.verifyEqual(tested.Manifest.Stages(6).Status, "Reused");
+            official = run_independent_testing(tested.Final.OutputDirectory, options.TestingPath, GeneratePlots=false);
+            blocker = blockFunction(root, "plotCrossValidationRun");
+            testCase.verifyError(@() run_demo("full", args{:}, FinalRun=tested.Final.OutputDirectory, ...
+                IndependentAttempt=official.OutputDirectory), 'pipelineTest:Injected');
+            reusedTest = latestManifest(options.OutputDirectory);
+            testCase.verifyEqual(string(reusedTest.Stages(7).Status), "Reused");
+            testCase.verifyEqual(string(reusedTest.Stages(7).Path), official.OutputDirectory);
+            clear blocker
             retrospective = run_independent_testing(tested.Final.OutputDirectory, options.TestingPath, ...
                 EvaluationMode="retrospective", GeneratePlots=false);
             testCase.verifyError(@() run_demo("full", args{:}, IndependentAttempt=retrospective.OutputDirectory), ...
@@ -139,6 +169,18 @@ classdef TestFullPipeline < matlab.unittest.TestCase
                 'genderRecognition:PipelineSelection');
             testCase.verifyError(@() run_demo("full", args{:}, FullMode="resume"), ...
                 'genderRecognition:PipelineResume');
+        end
+
+        function keepsPipelineOutputOutsideDatasets(testCase)
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            options = fixtureOptions(string(folder.Folder));
+            args = namedargs2cell(options);
+            unsafe = fullfile(options.TrainingPath, "results");
+            testCase.verifyError(@() run_demo("full", args{:}, OutputDirectory=unsafe), ...
+                'genderRecognition:UnsafeResultsPath');
+            testCase.verifyFalse(isfolder(unsafe));
+            testCase.verifyError(@() run_demo("full", args{:}, TestingPath=fullfile(options.TrainingPath,"holdout")), ...
+                'genderRecognition:DemoDatasetOverlap');
         end
     end
 end

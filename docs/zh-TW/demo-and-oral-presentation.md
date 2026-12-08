@@ -54,7 +54,7 @@ run_demo;
 | 4 — Final Models | **8** Train final models · **9** Verify and inspect saved models |
 | 5 — Testing and Evaluation | **10** Classify one local image · **11** Check independent testing status · **12** Run independent testing |
 | 6 — Presentation | **13** Display and export experimental figures · **14** Run complete demonstration |
-| 7 — Result Management | **15** Manage and reset experiment results · **16** Run full experiment pipeline |
+| 7 — Experiment Management | **15** Manage and reset experiment results · **16** Run full experiment pipeline |
 | 離開 | **0** Exit |
 
 - **手動分階段執行** — 依序選 **5 → 6 → 8 → 14**。開始每項新運算前須確認。基準與巢狀 CV 可以獨立執行。選項 8 需要訓練集、相容的兩份 CV，以及巢狀 CV 保存的訓練端選參建議。選項 1–4 為選用分析。選項 7 可單看基準、巢狀，或檢查相容的兩份結果。
@@ -72,7 +72,7 @@ run_demo;
 | **2 · Resume** | 修正失敗原因後，以相同路徑續跑最近一次相容且未完成的實驗。 |
 | **3 · Full rebuild** | 更換資料集或想重新量測時選用。確認後重新運算，舊結果會保留。 |
 
-每次執行都會在 `OutputDirectory/full-pipeline` 建立新目錄，儲存設定、manifest 和摘要。Manifest 記錄各階段的狀態、耗時、實際路徑、校驗碼及失敗原因。備份時要一起保存 manifest 指向的產物目錄。
+每次執行都會在 `OutputDirectory/full-pipeline` 建立新目錄，儲存設定、manifest 和摘要。Manifest 記錄各階段的狀態、耗時、實際路徑、校驗碼及失敗原因。選 **15** 可預覽、封存流程紀錄，或還原到原來的位置。Manifest 可能引用較早的執行紀錄，也可能引用手動指定的外部產物。輸出目錄以外的產物須另外備份。選 **14** 時會重新核對這些檔案及其相依關係，再開啟儀表板。
 
 缺少正式測試目錄時，第七階段記為 **Skipped**，圖表與展示照常完成。測試資料無效或和訓練影像重疊時會記錄失敗。回溯驗證需另外明確執行。重開 MATLAB 後沿用相同的資料與輸出路徑，選 **14** 即可讀取整組成果。有多組相容成果時，選單會列出清單。批次展示預設選最近一組，也可用 `PipelineRun` 指定。
 

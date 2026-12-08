@@ -18,7 +18,7 @@ arguments
     options.OutputDirectory (1,1) string = "results/demo"
     options.ImagePath (1,1) string = ""
     options.ImageKind (1,1) string {mustBeMember(options.ImageKind, ["local", "training"])} = "local"
-    options.ShowFigures (1,1) logical = action == "menu" && usejava('awt') && usejava('desktop')
+    options.ShowFigures (1,1) logical = any(action == ["menu","full"]) && usejava('awt') && usejava('desktop')
     options.Verbosity (1,1) string {mustBeMember(options.Verbosity, ["", "summary", "detailed", "debug"])} = ""
     options.FoldDetails (1,1) logical = false
     options.FoldROC (1,1) logical = false

@@ -327,16 +327,7 @@ end
                     continue
                 end
                 try
-                    for k = 1:8
-                        record = m.Stages(k);
-                        if k == 7 && strcmp(record.Status, 'Skipped') && isempty(record.Path)
-                            continue
-                        end
-                        assert(any(string(record.Status) == ["Completed","Reused"]) && ...
-                            strcmp(pipelineArtifactDigest(string(record.Path)), record.Digest), ...
-                            'Missing or changed artifact at stage %d (%s).', k, record.Path);
-                    end
-                    candidates{end+1} = m; %#ok<AGROW>
+                    candidates{end+1} = struct('Run', m, 'Assignment', verifyPipelineArtifacts(m)); %#ok<AGROW>
                 catch cause
                     fprintf(2, 'Skipping pipeline %s (%s).\n', m.RunDirectory, cause.message);
                 end
@@ -350,7 +341,8 @@ end
         if numel(candidates) > 1
             fprintf('Compatible completed pipelines (newest first):\n');
             for k = 1:numel(candidates)
-                fprintf('%d. %s  %s\n', k, candidates{k}.Stages(9).EndedUTC, candidates{k}.RunDirectory);
+                run = candidates{k}.Run;
+                fprintf('%d. %s  %s\n', k, run.Stages(9).EndedUTC, run.RunDirectory);
             end
             if interactive
                 idx = readChoice('Choose pipeline [1], or 0 to cancel: ', numel(candidates), 1);
@@ -359,9 +351,9 @@ end
                 end
             end
         end
-        m = candidates{idx};
+        m = candidates{idx}.Run;
         try
-            demo = pipelinePresent(m, options, training.Value);
+            demo = pipelinePresent(m, options, training.Value, candidates{idx}.Assignment);
             selected = string({m.Stages(4:7).Path});
             found = true;
         catch cause
@@ -881,7 +873,7 @@ fprintf('%s\n', ...
     "12. Run independent testing", "", ...
     "Stage 6 — Presentation", "", ...
     "13. Display and export experimental figures", "14. Run complete demonstration", "", ...
-    "Stage 7 - Result Management", "", "15. Manage and reset experiment results", ...
+    "Stage 7 — Experiment Management", "", "15. Manage and reset experiment results", ...
     "16. Run full experiment pipeline", "", ...
     " 0. Exit", "", "============================================================");
 end

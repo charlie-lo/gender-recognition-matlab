@@ -1,6 +1,13 @@
 function demo = demoFullPipeline(options, execute)
 % Each invocation owns its journal. Resume references previous immutable artifacts.
 output = finalInternal.resolvePath(options.OutputDirectory);
+for dataPath = [options.TrainingPath, options.TestingPath]
+    if dataPath ~= ""
+        assert(~resultPathsOverlap(output, finalInternal.resolvePath(dataPath)), ...
+            'genderRecognition:UnsafeResultsPath', 'Pipeline output overlaps the dataset at %s.', dataPath);
+    end
+end
+pipelineLock = finalInternal.artifactWriteLock("pipeline"); %#ok<NASGU>
 history = pipelineHistory(output);
 parent = fullfile(output, "full-pipeline");
 [directory, staging] = finalInternal.newRun(parent, "run-");
@@ -44,6 +51,8 @@ for stage = 1:9
             config = crossValidationConfig(options.SyntheticCVOverrides);
             [options.TrainingPath, options.TestingPath] = finalInternal.resolveTrainingPath( ...
                 options.TrainingPath, options.TestingPath);
+            assert(options.TestingPath == "" || ~resultPathsOverlap(options.TrainingPath, options.TestingPath), ...
+                'genderRecognition:DemoDatasetOverlap', 'Training and testing directories must be separate.');
             assert(config.Search.RecommendFinal && config.Search.NumFolds == 4 && ...
                 config.Search.RandomSeed == 42 && config.Partition.GroupBySubject, ...
                 'genderRecognition:InvalidCVConfig', 'The full pipeline requires grouped CV and four-fold final selection (seed 42).');
@@ -76,7 +85,8 @@ for stage = 1:9
             if stage < 9
                 [path, reason] = reusable(prior, stage, inputs, selector);
             end
-            if stage >= 4 && stage <= 6 && path == "" && options.FullMode == "reuse"
+            if stage >= 4 && stage <= 7 && path == "" && options.FullMode == "reuse" && ...
+                    (stage ~= 7 || testDigest ~= "absent")
                 % Try standalone results only when their source and inputs can be verified.
                 path = standalone(stage, selector);
                 if path ~= ""
@@ -147,9 +157,6 @@ for stage = 1:9
                         state = "Skipped";
                         reason = "Configured independent testing directory is absent.";
                     else
-                        if selector ~= "" && path == ""
-                            error('genderRecognition:PipelineSelection', 'Selected attempt lacks a compatible pipeline record.');
-                        end
                         if path == ""
                             result = run_independent_testing(options.FinalRun, options.TestingPath, ...
                                 OutputDirectory=fullfile(output, "independent-test"), GeneratePlots=false);
@@ -240,12 +247,32 @@ fprintf('Completed in %.1f s | %d reused stages | independent testing: %s\nManif
         end
         pinned = strings(1,4);
         pinned(k-3) = selector;
-        [catalog, ~, ~] = demoCatalog(options, pinned, containers.Map('KeyType','char','ValueType','any'));
-        for entry = catalog{k-3}
+        cache = containers.Map('KeyType','char','ValueType','any');
+        if k == 7
+            model = struct('Path', options.FinalRun, 'Value', struct('Info', info));
+            entries = demoCatalog(options, pinned, cache, model);
+        else
+            catalog = demoCatalog(options, pinned, cache);
+            entries = catalog{k-3};
+        end
+        for entry = entries
             try
                 assert(entry.State == "Verified", '%s', entry.Detail);
                 claimed = any(cellfun(@(h) strcmp(h.Stages(k).Path, entry.Path), history));
                 assert(~claimed, 'Already covered by an incompatible pipeline record.');
+                if k == 7
+                    meta = entry.Value;
+                    assert(~endsWith(entry.Path, '.incomplete') && strcmp(meta.Status, 'complete') && ...
+                        strcmp(meta.EvaluationMode, 'official') && strcmp(meta.TestingPath, options.TestingPath) && ...
+                        isfield(meta, 'EvaluationSourceSHA256') && strcmp(meta.EvaluationSourceSHA256, m.SourceDigest), ...
+                        'Different evaluation mode, testing path or evaluation code.');
+                    audit = jsondecode(fileread(fullfile(entry.Path, 'dataset-integrity.json')));
+                    assert(strcmp(audit.DecodedSHA256, testDigest) && audit.NumImages == meta.BatchSize && ...
+                        audit.TrainingTestDuplicatePairs == 0 && audit.ConflictingLabelPairs == 0, ...
+                        'Independent testing data or integrity checks differ.');
+                    path = entry.Path;
+                    return
+                end
                 if k < 6
                     modes = ["baseline","nested"];
                     cvRun = pipelineCheckCV(modes(k-3), entry.Path, options, identity, assignment);

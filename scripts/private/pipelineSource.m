@@ -22,7 +22,9 @@ for k = 1:numel(files)
     hashes(k) = finalInternal.checksum(content, false);
 end
 digest = finalInternal.checksum([files, hashes], false);
-[ok, revision] = system(sprintf('git -C "%s" rev-parse HEAD', root));
-assert(ok == 0, 'genderRecognition:FinalRevisionUnavailable', 'Cannot record source revision.');
-revision = string(strtrim(revision));
+if nargout > 1
+    [ok, revision] = system(sprintf('git -C "%s" rev-parse HEAD', root));
+    assert(ok == 0, 'genderRecognition:FinalRevisionUnavailable', 'Cannot record source revision.');
+    revision = string(strtrim(revision));
+end
 end

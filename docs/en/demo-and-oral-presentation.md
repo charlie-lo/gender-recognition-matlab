@@ -54,7 +54,7 @@ run_demo;
 | 4 — Final Models | **8** Train final models · **9** Verify and inspect saved models |
 | 5 — Testing and Evaluation | **10** Classify one local image · **11** Check independent testing status · **12** Run independent testing |
 | 6 — Presentation | **13** Display and export experimental figures · **14** Run complete demonstration |
-| 7 — Result Management | **15** Manage and reset experiment results · **16** Run full experiment pipeline |
+| 7 — Experiment Management | **15** Manage and reset experiment results · **16** Run full experiment pipeline |
 | Exit | **0** Exit |
 
 - **Manual stage selection** — Choose **5 → 6 → 8 → 14**. Confirm the start of each new computation. Baseline and nested CV can run independently. Option 8 needs the training dataset and compatible baseline and nested runs with the saved training-only recommendations. Options 1–4 are optional analyses. Option 7 can inspect baseline, nested, or a compatible pair.
@@ -72,7 +72,7 @@ Choose **16**, then **1** (or Enter). The nine stages validate the training set,
 | **2 · Resume** | After a failure, fix the reported cause and resume the newest compatible incomplete run with the same paths. Verified stage outputs remain available. |
 | **3 · Rebuild** | Confirm a fresh run, for example after replacing the training data. Earlier output directories remain available. |
 
-Each run writes its configuration, manifest and summary to a new directory under `OutputDirectory/full-pipeline`. The manifest records stage status, timings, artifact paths, checksums and errors. Keep the referenced directories together when backing up results.
+Each run writes its configuration, manifest and summary to a new directory under `OutputDirectory/full-pipeline`. The manifest records stage status, timings, artifact paths, checksums and errors. Use **15** to preview the runs, archive them or restore them to their original paths. A manifest can refer to an earlier run or an explicitly selected artifact outside the output directory. Back up those external artifacts separately. On replay, **14** checks the referenced files and their dependencies before opening the dashboard.
 
 With an absent holdout, stage 7 records **Skipped**. An invalid or overlapping holdout causes a failure. Retrospective evaluation requires the existing explicit testing command. After restarting MATLAB, use the same training, testing and output paths. Option **14** verifies the saved experiment and opens its dashboard. The interactive menu lists matching runs when there are several. Batch replay selects the newest compatible run, or accepts an explicit `PipelineRun`.
 
