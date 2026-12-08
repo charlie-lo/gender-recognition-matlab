@@ -109,6 +109,11 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             testCase.assertTrue(restored.Changed);
             replay = run_demo("complete", args{:}, PipelineRun=done.PipelineDirectory);
             testCase.verifyEqual(replay.Final.ManifestSHA256, done.Final.ManifestSHA256);
+            % A restore or copy can give an older manifest a newer filesystem timestamp.
+            older = java.io.File(char(fullfile(done.PipelineDirectory, 'pipeline-manifest.json')));
+            testCase.assertTrue(older.setLastModified(java.lang.System.currentTimeMillis() + int64(60000)));
+            replay = run_demo("complete", args{:});
+            testCase.verifyEqual(replay.PipelineDirectory, reused.PipelineDirectory);
 
             % Rebuilding preserves every previously committed result.
             rebuilt = run_demo("full", args{:}, FullMode="rebuild");
