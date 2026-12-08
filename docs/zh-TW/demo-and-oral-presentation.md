@@ -54,6 +54,7 @@ run_demo;
 | 4 — Final Models | **8** Train final models · **9** Verify and inspect saved models |
 | 5 — Testing and Evaluation | **10** Classify one local image · **11** Check independent testing status · **12** Run independent testing |
 | 6 — Presentation | **13** Display and export experimental figures · **14** Run complete demonstration |
+| 7 — Result Management | **15** Manage and reset experiment results |
 | 離開 | **0** Exit |
 
 - **首次建立實驗** — 依序選 **5 → 6 → 8 → 14**。開始每項新運算前須確認。基準與巢狀 CV 可以獨立執行。選項 8 需要訓練集、相容的兩份 CV，以及巢狀 CV 保存的訓練端選參建議。選項 1–4 為選用分析。選項 7 可單看基準、巢狀，或檢查相容的兩份結果。
@@ -192,3 +193,28 @@ run_demo("models", FinalRun=r.OutputDirectory);
 - [繁體中文逐頁講稿](oral-presentation-notes.md)
 - [問答準備](oral-presentation-qa.md)
 - [彩排檢核與技術紀錄](demo-rehearsal-checklist.md)
+## 管理已儲存的實驗結果
+
+在 `run_demo` 選擇 **15. Manage and reset experiment results**。預設管理 `results/` 與其下的 `demo/` 產物。若設了自訂輸出目錄，只管理該目錄。按 **0** 可返回主選單。
+
+| 子選單 | MATLAB 操作 | 功能 |
+| --- | --- | --- |
+| 1 | `preview` | 查看各類產物的數量、相容狀態、空間、備份及未辨識路徑。加上 `Verbosity="detailed"` 可查看逐筆說明。 |
+| 2 | `clean-incompatible` | 確認後封存訓練指紋、樣本數或資料範圍不同的已驗證產物。缺少訓練資料時保留產物。已儲存的獨立測試以凍結模型驗證，無須讀取測試影像。 |
+| 3 | `archive` | 確認後封存已辨識的結果，包含未完成的輸出。含未辨識檔案的執行目錄會整個保留。 |
+| 4 | `delete` | 顯示路徑、產物類型、檔案與目錄數量及可釋放空間。輸入完整的 `DELETE` 才永久刪除。先前備份仍可使用。 |
+| 5 | `restore` | 選擇備份，通過 manifest 與 SHA-256 驗證後確認還原。目的地同名時停止。還原後仍執行既有相容性檢查。 |
+
+```matlab
+setup;
+reset_results;  % 唯讀預覽
+reset_results("preview", TrainingPath="train", OutputDirectory="results", Verbosity="detailed");
+reset_results("clean-incompatible", Interactive=true);
+reset_results("archive", Confirmation="ARCHIVE");
+reset_results("restore", Interactive=true);
+reset_results("delete", Interactive=true);
+```
+
+批次還原請從預覽傳回的 `Backups` 欄位選擇備份名稱，並提供 `Archive="archive-…"`、`Confirmation="RESTORE"`。批次永久刪除需要 `Confirmation="DELETE"`。缺少確認時只顯示計畫。預設備份存於 Git 忽略的本機 `results-archive/`。位於 `results/` 之外的自訂輸出目錄使用同層的 `<輸出目錄名稱>-archive`。備份記錄原始輸出路徑、時間、原因、檔案大小與 SHA-256 校驗碼，驗證完成後才移開原始產物。程式會檢查路徑與資料目錄是否重疊，並在有實驗正在輸出時阻止異動。
+
+若選項 14 回報 `DemoArtifactMismatch` 或 `DemoMissingArtifact`，先確認訓練路徑、影像內容和選取的 CV folds 是否改變。重置無法判定變更的根本原因。確認資料後，依 **15 → 5 → 6 → 8 → 14** 封存舊結果、重跑 baseline 和 nested CV、訓練最終模型並展示。管理操作本身不會啟動實驗。異動成功後會更新選單的產物狀態，並關閉已開啟的結果 Dashboard。

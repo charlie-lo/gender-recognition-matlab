@@ -11,6 +11,8 @@ PR_2026_*.pdf
 
 # Local results, private metadata, and temporary files
 /results/
+/results-archive/
+/.results-write.lock
 /tmp/
 *.mat
 

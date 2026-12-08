@@ -45,6 +45,94 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function resultManagementAndDashboardAgreeOnDiagnosticPreprocessing(testCase)
+            config = testCase.menuOptions("diagnostic-preprocessing");
+            scriptedMenu(config, ["3", "4", "0"]);
+            alternate = struct('ImageSize', [4 4]);
+            [~, pca] = run_pca_analysis(testCase.Training, struct(), alternate, [], false, false);
+            [~, lda] = run_lda_analysis(testCase.Training, struct(), alternate, [], false);
+            defaults = defaultPipelineConfig();
+            for data = [struct('Projection', pca), struct('Projection', lda)]
+                projection = data.Projection;
+                projection.Scope = projection.Scope + " | Synthetic fixture";
+                [~, alternatePath] = demoPresentation.diagnosticStore("save", config.OutputDirectory, ...
+                    projection.Kind, projection);
+                identity = struct('Digest', projection.DatasetSHA256, 'SampleCount', projection.NumSamples, ...
+                    'Preprocessing', defaults.Preprocessing);
+                [loaded, reason] = demoPresentation.diagnosticStore("load", config.OutputDirectory, projection.Kind, identity);
+                testCase.assertNotEmpty(loaded, reason);
+                testCase.verifyEqual(loaded.Preprocessing, defaults.Preprocessing);
+                testCase.verifyNotEqual(loaded.Preprocessing, projection.Preprocessing);
+                testCase.verifyTrue(isfolder(alternatePath));
+            end
+            report = reset_results("clean-incompatible", TrainingPath=testCase.Training, TestingPath=testCase.Testing, ...
+                OutputDirectory=config.OutputDirectory, Synthetic=true, Confirmation="ARCHIVE");
+            rows = report.Runs([report.Runs.State] == "Incompatible");
+            testCase.verifyEqual(sort([rows.Type]), ["LDA diagnostic", "PCA diagnostic"]);
+            testCase.verifyTrue(all(contains([rows.Detail], "different preprocessing")));
+            testCase.verifyTrue(all(~isfolder(fullfile(config.OutputDirectory, [rows.Path]))));
+            kept = report.Runs([report.Runs.State] == "Compatible");
+            testCase.verifyNumElements(kept, 2);
+            testCase.verifyTrue(all(isfolder(fullfile(config.OutputDirectory, [kept.Path]))));
+        end
+
+        function resultCleanupKeepsVerifiedRunsAndOfflineAttempts(testCase)
+            fixture = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            output = fullfile(string(fixture.Folder), "clean");
+            copyRun(testCase.Output, output);
+            [~, baselineName] = fileparts(testCase.Baseline);
+            [~, finalName] = fileparts(testCase.Final);
+            baseline = fullfile(output, "cross-validation", "baseline", baselineName);
+            final = fullfile(output, "final-evaluation", finalName);
+            stale = fullfile(output, "cross-validation", "baseline", "run-stale-fixture");
+            copyRun(baseline, stale);
+            metadataPath = fullfile(stale, "experiment-metadata.json");
+            metadata = jsondecode(fileread(metadataPath));
+            metadata.Dataset.DecodedSHA256 = repmat('a', 1, 64);
+            writelines(jsonencode(metadata), metadataPath);
+            saved = run_independent_testing(final, testCase.Testing, GeneratePlots=false, ...
+                OutputDirectory=fullfile(output, "independent-test"));
+            [~, attemptName] = fileparts(saved.OutputDirectory);
+            embedded = fullfile(final, "independent-test", attemptName);
+            copyRun(saved.OutputDirectory, embedded);
+            missingHoldout = fullfile(string(fixture.Folder), "missing-holdout");
+            missingTraining = fullfile(string(fixture.Folder), "missing-training");
+            args = {'OutputDirectory', output, 'TestingPath', missingHoldout, 'Synthetic', true};
+            unavailable = reset_results("clean-incompatible", args{:}, TrainingPath=missingTraining, ...
+                Confirmation="ARCHIVE");
+            testCase.verifyFalse(unavailable.Changed);
+            testCase.verifyTrue(isfolder(stale));
+            report = reset_results("clean-incompatible", args{:}, TrainingPath=testCase.Training, ...
+                Confirmation="ARCHIVE");
+            testCase.verifyTrue(report.Changed);
+            testCase.verifyFalse(isfolder(stale));
+            testCase.verifyTrue(isfolder(baseline));
+            testCase.verifyTrue(isfolder(final));
+            testCase.verifyTrue(isfolder(saved.OutputDirectory));
+            testCase.verifyTrue(isfolder(embedded));
+            testCase.verifyEqual([report.EmbeddedAttempts.State], "Compatible");
+            testCase.verifyEqual(nnz([report.Runs.State] == "Compatible"), 4);
+            testCase.verifyEqual(nnz([report.Runs.State] == "Incompatible"), 1);
+            testCase.verifyEqual(numel(dir(fullfile(output, "cross-validation", "baseline", "run-*"))), 1);
+        end
+
+        function resultMenuRefreshesPinnedSelectionsWithoutStartingExperiments(testCase)
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            config = testCase.menuOptions("unused");
+            config.OutputDirectory = fullfile(string(folder.Folder), "management");
+            copyRun(testCase.Output, config.OutputDirectory);
+            [~, name] = fileparts(testCase.Baseline);
+            config.BaselineRun = fullfile(config.OutputDirectory, "cross-validation", "baseline", name);
+            [output, result] = scriptedMenu(config, ["15", "wrong", "1", "3", "", "3", "ARCHIVE", "0", "0"]);
+            testCase.verifySubstring(output, "Enter a number from 0 to 5.");
+            testCase.verifySubstring(output, "Operation cancelled.");
+            testCase.verifySubstring(output, "Verified backup:");
+            testCase.verifySubstring(output, "Final Models               : Missing");
+            testCase.verifyEqual(result.BaselineRun, "");
+            testCase.verifyEmpty(dir(fullfile(config.OutputDirectory, "**", "experiment-metadata.json")));
+            testCase.verifyEmpty(dir(fullfile(config.OutputDirectory, "**", "model-manifest.json")));
+        end
+
         function quickUsesSavedArtifactsAndIsDeterministic(testCase)
             config = testCase.options();
             config.TestingPath = missing; % Path resolution would reject it if accessed.
@@ -363,7 +451,7 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
             config.SyntheticCVOverrides = overrides;
             [log, menu] = scriptedMenu(config, ["wrong", "16", "5", "0", "14", ...
                 "1", "2", "3", "4", "5", "1", "6", "1", "8", "1", "14", "0", "0"]);
-            for expected = ["Enter a number from 0 to 14", "Cancelled", "Returning to the main menu", ...
+            for expected = ["Enter a number from 0 to 15", "Cancelled", "Returning to the main menu", ...
                     "No compatible saved", "Part A", "Part D", "dataset unavailable", ...
                     "1. Analyze training dataset", "2. Analyze five-fold partitioning", ...
                     "3. Analyze PCA features", "4. Analyze Fisher LDA features", ...
@@ -371,7 +459,8 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
                     "7. Inspect cross-validation results", "8. Train final models", ...
                     "9. Verify and inspect saved models", "10. Classify one local image", ...
                     "11. Check independent testing status", "12. Run independent testing", ...
-                    "13. Display and export experimental figures", "14. Run complete demonstration", "0. Exit"]
+                    "13. Display and export experimental figures", "14. Run complete demonstration", ...
+                    "15. Manage and reset experiment results", "0. Exit"]
                 testCase.verifyTrue(contains(log, expected), expected);
             end
             testCase.verifyFalse(contains(log, "InvalidFoldNumber"));

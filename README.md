@@ -15,6 +15,10 @@ For a first experiment, use **5 → 6 → 8 → 14**. For a presentation with co
 
 Select **13** to preview and export PNG/PDF charts in a new local `results/demo/figures-*` directory. Select **3** or **4** to save PCA or LDA projection diagnostics for offline viewing. Use `run_demo("menu", Verbosity="detailed")` for fold tables and configurations, or `Verbosity="debug"` for compatibility and error diagnostics. Interactive sessions default to `"summary"`. Batch actions accept `ShowFigures=false` and explicit saved artifact paths.
 
+Select **15** to preview, archive, or restore saved experiment results. Start with `setup; reset_results;` for a read-only preview, or use `reset_results("clean-incompatible", Interactive=true)` to review and archive confirmed mismatches. Full reset archives recognized outputs under `results-archive/` with a SHA-256 manifest. Restore checks the manifest and refuses name conflicts. Permanent deletion requires the exact confirmation `DELETE` and leaves existing backups available. Files with unrecognized names are listed and preserved.
+
+For `DemoArtifactMismatch`, first check the training path, images, and selected CV folds. Resetting results does not identify why the dataset or selections changed. Once the intended dataset is in place, archive the stale runs and use **5 → 6 → 8 → 14** to rebuild and present the demonstration. See the [English guide](docs/en/demo-and-oral-presentation.md#manage-saved-results) and [繁體中文指南](docs/zh-TW/demo-and-oral-presentation.md#管理已儲存的實驗結果).
+
 繁體中文：選 **14** 開啟七頁籤儀表板，選 **13** 預覽並匯出 PNG／PDF。選 **3**、**4** 可保存供離線展示使用的投影診斷。預設在 Command Window 顯示重點摘要，逐折數值、設定和除錯資訊可透過 `Verbosity` 查閱。
 
 在 MATLAB 切換到儲存庫根目錄後執行上述指令。首次建立實驗依序選 **5 → 6 → 8 → 14**。已有相容結果時，直接選 **14**。Project Status 顯示訓練資料、已驗證的實驗與模型，以及獨立測試狀態。多份相容產物可用編號選擇，新運算須明確確認。正式測試集缺少時仍可完整展示可用成果。

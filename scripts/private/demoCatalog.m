@@ -4,7 +4,7 @@ if nargin > 3
     catalog = independentAttempts(options, pinned(4), cache, final);
     return
 end
-training = cached(cache, "training|" + options.TrainingPath, options.TrainingPath, "*", @() loadTraining(options));
+training = cached(cache, "training|" + options.TrainingPath, options.TrainingPath, "*", @() demoCatalogTraining(options));
 testing = testingAvailability(options);
 output = options.OutputDirectory;
 catalog = cell(1, 3);
@@ -33,7 +33,7 @@ for stage = 1:3
             dependencies = training.Value.Digest;
         end
         key = "stage" + stage + "|" + path + "|" + dependencies;
-        rows(k) = cached(cache, key, path, files, @() loadStage(stage, path, options, training.Value));
+        rows(k) = cached(cache, key, path, files, @() demoCatalogStage(stage, path, options, training.Value));
     end
     catalog{stage} = rows;
 end
@@ -102,50 +102,6 @@ elseif isfile(path)
     entry.Detail = "Expected a directory.";
 end
 cache(key) = entry;
-end
-
-function [identity, detail] = loadTraining(options)
-[~, ~, report] = finalInternal.loadImages(options.TrainingPath);
-finalInternal.checkDatasetProfile(report, "training", options.Synthetic);
-identity = struct('Name', "configured training dataset", 'Path', options.TrainingPath, ...
-    'Digest', report.DecodedSHA256, 'SampleCount', report.NumImages, 'Synthetic', options.Synthetic);
-detail = "Available (" + report.NumImages + " images)";
-end
-
-function [value, detail] = loadStage(stage, path, options, training)
-empty = struct('OutputDirectory', "");
-options.CVMode = "both";
-if stage == 1
-    options.BaselineRun = path;
-    value = demoCV("baseline", options);
-    verifyDemoArtifacts(value, empty, [], training, false);
-elseif stage == 2
-    options.NestedRun = path;
-    value = demoCV("nested", options);
-    verifyDemoArtifacts(empty, value, [], training, false);
-else
-    options.FinalRun = path;
-    [info, pipelines] = demoModels(options);
-    verifyDemoArtifacts(empty, empty, info, training, false);
-    value = struct('Info', info, 'Pipelines', pipelines);
-    detail = "verified 4/4 | source commit " + info.Revision + " | " + info.CompletedUTC;
-    return
-end
-partition = value.Partition;
-assignment = partition.SampleToFold(:);
-assert(partition.NumFolds == 5 && partition.GroupBySubject && partition.Stratified && ...
-    numel(partition.SubjectOverlapCounts) == 5 && all(partition.SubjectOverlapCounts == 0) && ...
-    isequal(unique(assignment).', 1:5), ...
-    'genderRecognition:DemoArtifactMismatch', 'Invalid five-fold partition provenance (%s).', path);
-for fold = 1:5
-    records = value.Records([value.Records.FoldNumber] == fold);
-    assert(isequal(sort(value.Folds(fold).ValidationIndices(:)), find(assignment == fold)) && ...
-        isequal(sort(value.Folds(fold).TrainIndices(:)), find(assignment ~= fold)) && ...
-        numel(records) == numel(value.Methods) && all([records.NumEvaluationSamples] == nnz(assignment == fold)), ...
-        'genderRecognition:DemoArtifactMismatch', 'Saved fold indices disagree with the partition (%s).', path);
-end
-detail = "completed | source commit " + value.Metadata.RepositoryCommit + ...
-    " | " + value.Metadata.TimestampUTC;
 end
 
 function rows = independentAttempts(options, explicit, cache, final)

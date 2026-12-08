@@ -1,6 +1,7 @@
 function directory = saveCrossValidationRun(results)
 %SAVECROSSVALIDATIONRUN Publish one local run directory after all writes succeed.
 config = results.Config;
+writeLock = finalInternal.artifactWriteLock(); %#ok<NASGU>
 modeDirectory = fullfile(config.OutputDirectory, config.Mode);
 ensureDirectory(modeDirectory);
 [~, token] = fileparts(tempname(modeDirectory));

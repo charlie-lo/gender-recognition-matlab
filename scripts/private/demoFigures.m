@@ -1,4 +1,5 @@
 function directory = demoFigures(options, baseline, nested, extra)
+writeLock = finalInternal.artifactWriteLock(); %#ok<NASGU>
 if nargin == 1
     baseline = demoCV("baseline", options);
     nested = demoCV("nested", options);
@@ -68,6 +69,7 @@ if ~isempty(extra)
     preview = [preview, chartPages(extra, "")];
 end
 finalInternal.moveArtifact(staging, directory);
+clear writeLock
 fprintf('Local figures: %s\n', directory);
 if options.ShowFigures
     showDemoPages("Experimental figures | preview", preview, options);

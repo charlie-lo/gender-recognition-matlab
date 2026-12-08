@@ -12,6 +12,7 @@ arguments
     options.Benchmark (1,1) struct = struct('WarmupRuns', 2, 'NumRepeats', 5)
     options.Progress (1,1) function_handle = @(message) []
 end
+writeLock = finalInternal.artifactWriteLock(); %#ok<NASGU>
 assert(all(ismember(fieldnames(options.Benchmark), {'WarmupRuns', 'NumRepeats'})), ...
     'genderRecognition:InvalidBenchmarkConfig', 'Specify only warm-up and measured repeat counts.');
 trainingPath = finalInternal.resolveTrainingPath(trainingPath);

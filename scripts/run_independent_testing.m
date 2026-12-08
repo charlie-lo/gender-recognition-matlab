@@ -10,6 +10,7 @@ arguments
     options.OutputDirectory (1,1) string = ""
     options.Progress (1,1) function_handle = @(message) []
 end
+writeLock = finalInternal.artifactWriteLock(); %#ok<NASGU>
 trainingRunDirectory = finalInternal.resolvePath(trainingRunDirectory);
 % This is the only gate to the test directory, including existence checks.
 [pipelines, ~, frozen, training, trainingIndex, comparison] = finalInternal.readBundle(trainingRunDirectory);

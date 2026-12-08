@@ -56,6 +56,7 @@ render();
     function exportSelected()
         page = pages([pages.Name] == string(selector.Value));
         try
+            writeLock = finalInternal.artifactWriteLock(); %#ok<NASGU>
             [directory, staging] = finalInternal.newRun(outputDirectory, "figures-");
             name = demoPresentation.figureName(page.Name);
             demoPresentation.exportPage(page, staging, name);

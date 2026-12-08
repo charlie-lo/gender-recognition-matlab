@@ -54,6 +54,7 @@ run_demo;
 | 4 — Final Models | **8** Train final models · **9** Verify and inspect saved models |
 | 5 — Testing and Evaluation | **10** Classify one local image · **11** Check independent testing status · **12** Run independent testing |
 | 6 — Presentation | **13** Display and export experimental figures · **14** Run complete demonstration |
+| 7 — Result Management | **15** Manage and reset experiment results |
 | Exit | **0** Exit |
 
 - **First experiment** — Choose **5 → 6 → 8 → 14**. Confirm the start of each new computation. Baseline and nested CV can run independently. Option 8 needs the training dataset and compatible baseline and nested runs with the saved training-only recommendations. Options 1–4 are optional analyses. Option 7 can inspect baseline, nested, or a compatible pair.
@@ -192,3 +193,28 @@ If figures are slow or MATLAB cannot display windows, use `ShowFigures=false` an
 - [Traditional Chinese speaker notes](../zh-TW/oral-presentation-notes.md)
 - [Traditional Chinese Q&A](../zh-TW/oral-presentation-qa.md)
 - [Rehearsal checklist and technical log](../zh-TW/demo-rehearsal-checklist.md)
+## Manage saved results
+
+Choose **15. Manage and reset experiment results** in `run_demo`. The default menu covers both `results/` and its `demo/` outputs. For a configured output directory, management is scoped to that directory. Select **0** to return to the main menu.
+
+| Submenu | MATLAB action | Behavior |
+| --- | --- | --- |
+| 1 | `preview` | Lists counts by type and compatibility, storage, backups, and unrecognized paths. Use `Verbosity="detailed"` for individual entries. |
+| 2 | `clean-incompatible` | Archives validated results whose dataset identity, count, or scope differs. Missing training data leaves compatibility unverified. Saved independent results are checked against the frozen bundle without reading test images. |
+| 3 | `archive` | Archives recognized runs, including incomplete exports, after confirmation. Unknown content is preserved. If a run contains unknown files, its directory is preserved as a unit. |
+| 4 | `delete` | Shows the paths, types, counts, and disk space. Type `DELETE` to permanently remove the recognized results. Existing backups remain available. |
+| 5 | `restore` | Selects a backup, verifies its manifest and SHA-256 hashes, then restores after confirmation. Names already in use cause the restore to stop. Restored results are subject to normal compatibility checks. |
+
+```matlab
+setup;
+reset_results;  % Read-only preview
+reset_results("preview", TrainingPath="train", OutputDirectory="results", Verbosity="detailed");
+reset_results("clean-incompatible", Interactive=true);
+reset_results("archive", Confirmation="ARCHIVE");
+reset_results("restore", Interactive=true);
+reset_results("delete", Interactive=true);
+```
+
+For batch restoration, supply `Archive="archive-…"` using a name from the preview's returned `Backups` field and `Confirmation="RESTORE"`. Batch deletion requires `Confirmation="DELETE"`. The script prints the plan and cancels when confirmation is missing. Default archives are local and Git-ignored in `results-archive/`. A custom output outside `results/` uses a sibling directory named `<output>-archive`. The manifest records the original output, timestamp, reason, file paths, sizes, and hashes. Backup verification happens before the live results are withdrawn. Path checks protect datasets and project files, and maintenance is excluded while an experiment is publishing artifacts.
+
+If option 14 reports `DemoArtifactMismatch` or `DemoMissingArtifact`, verify the configured training path and check whether files or selected fold assignments changed. The reset cannot diagnose the original change. After confirming the intended data, use **15 → 5 → 6 → 8 → 14** to archive results, rebuild baseline and nested CV, train final models, and present the experiment. Maintenance itself starts no experiments. After a successful change, the menu refreshes saved selections and closes the open results Dashboard.

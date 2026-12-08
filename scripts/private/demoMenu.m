@@ -3,6 +3,7 @@ function result = demoMenu(options, execute, action)
 interactive = nargin < 3;
 configuredTraining = options.TrainingPath;
 configuredTesting = options.TestingPath;
+configuredOutput = options.OutputDirectory;
 options.OutputDirectory = finalInternal.resolvePath(options.OutputDirectory);
 selectors = ["BaselineRun", "NestedRun", "FinalRun", "IndependentAttempt"];
 names = ["baseline cross-validation", "nested cross-validation", "final models", "independent testing"];
@@ -32,7 +33,7 @@ while true
     refresh();
     showStatus();
     showMenu();
-    menuChoice = readChoice('Choice: ', 14);
+    menuChoice = readChoice('Choice: ', 15);
     if menuChoice == 0
         for selectorIndex = 1:4
             result.(selectors(selectorIndex)) = selected(selectorIndex);
@@ -162,6 +163,10 @@ end
     end
 
     function output = dispatch(choice)
+        if choice == 15
+            output = manageResults();
+            return
+        end
         if interactive
             % A configured directory link can change while the menu waits for input.
             [trainingPath, testingPath] = finalInternal.resolveTrainingPath(configuredTraining, configuredTesting);
@@ -232,6 +237,48 @@ end
                 select(2, nested.Path);
                 select(3, model.Path);
         end
+    end
+
+    function output = manageResults()
+        output = struct();
+        root = configuredOutput;
+        if options.DiscoverDefaultRuns && samePath(options.OutputDirectory, finalInternal.resolvePath("results/demo"))
+            root = "results";
+        end
+        actions = ["preview", "clean-incompatible", "archive", "delete", "restore"];
+        while true
+            fprintf('%s\n', "", "Experiment Result Management", ...
+                "1. Preview saved results", "2. Archive incompatible results", ...
+                "3. Archive and reset all results", "4. Permanently delete all results", ...
+                "5. Restore archived results", "0. Return to main menu");
+            choice = readChoice('Choice: ', numel(actions));
+            if choice == 0
+                return
+            end
+            try
+                report = reset_results(actions(choice), TrainingPath=configuredTraining, ...
+                    TestingPath=configuredTesting, OutputDirectory=root, Synthetic=options.Synthetic, ...
+                    Interactive=true, MenuInput=options.MenuInput, Verbosity=options.Verbosity);
+                if report.Changed
+                    invalidateResults();
+                end
+            catch cause
+                if choice ~= 1
+                    invalidateResults();
+                end
+                fprintf(2, '%s [%s]\n', cause.message, cause.identifier);
+                if options.Verbosity == "debug"
+                    fprintf(2, '%s\n', getReport(cause, 'extended', 'hyperlinks', 'off'));
+                end
+            end
+        end
+    end
+
+    function invalidateResults()
+        cache = containers.Map('KeyType', 'char', 'ValueType', 'any');
+        pinned(pinned ~= "" & ~isfolder(pinned)) = "";
+        selected(selected ~= "" & ~isfolder(selected)) = "";
+        last = struct();
     end
 
     function output = runCV(stage)
@@ -737,5 +784,6 @@ fprintf('%s\n', ...
     "12. Run independent testing", "", ...
     "Stage 6 — Presentation", "", ...
     "13. Display and export experimental figures", "14. Run complete demonstration", "", ...
+    "Stage 7 - Result Management", "", "15. Manage and reset experiment results", "", ...
     " 0. Exit", "", "============================================================");
 end
