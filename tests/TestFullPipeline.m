@@ -58,7 +58,6 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             clear cv fit plot
 
             % Publish later through option 12, then replay in a new MATLAB process.
-            trainingDigest = done.Manifest.Stages(6).Digest;
             journal = fullfile(done.PipelineDirectory, "pipeline-manifest.json");
             journalSHA = finalInternal.checksum(journal, true);
             createHoldout(options.TestingPath);
@@ -72,7 +71,7 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             expectedTesting = general.OutputDirectory;
             blockedNames = ["run_cross_validation", "run_final_training", "fitPCA", "fitLDA", ...
                 "selectPipelineConfig", "run_independent_testing", "benchmarkPipelineInference"];
-            blocked = arrayfun(@(name) blockFunction(root, name), blockedNames, 'UniformOutput', false);
+            blocked = arrayfun(@(name) blockFunction(root, name), blockedNames, 'UniformOutput', false); %#ok<NASGU>
             blockedPaths = arrayfun(@(name) string(fileparts(which(name))), blockedNames);
             testCase.verifyFalse(isfolder(fullfile(done.FigureDirectory, "independent")));
 
@@ -188,9 +187,10 @@ classdef TestFullPipeline < matlab.unittest.TestCase
                 IndependentAttempt=retrospective.OutputDirectory);
             testCase.verifyEqual(mismatched.Independent.Status, "incompatible or invalid saved attempt");
 
-            % A pipeline can reuse the same frozen model after later General publication.
-            tested = run_demo("full", args{:}, FinalRun=done.Final.OutputDirectory);
-            testCase.verifyEqual(tested.Manifest.Stages(6).Digest, trainingDigest);
+            % Reuse the rebuilt pipeline's Official-mode evaluation and its frozen models.
+            tested = run_demo("full", args{:});
+            testCase.verifyEqual(tested.Manifest.Stages(6).Path, rebuilt.Manifest.Stages(6).Path);
+            testCase.verifyEqual(tested.Manifest.Stages(7).Status, "Reused");
             testCase.verifyEqual(tested.Independent.Context, "Synthetic independent testing");
             testCase.verifyEqual(string(tested.Independent.Metadata.EvaluationMode), "official");
             officialReplay = run_demo("complete", args{:}, PipelineRun=tested.PipelineDirectory, ...
@@ -208,7 +208,10 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             testCase.verifyEqual(string(reusedTest.Stages(7).Status), "Reused");
             testCase.verifyEqual(string(reusedTest.Stages(7).Path), official.OutputDirectory);
             clear blocker
-            testCase.verifyError(@() run_demo("full", args{:}, IndependentAttempt=retrospective.OutputDirectory), ...
+            wrongMode = run_independent_testing(tested.Final.OutputDirectory, options.TestingPath, ...
+                EvaluationMode="retrospective", GeneratePlots=false);
+            testCase.assertEqual(wrongMode.Status, "complete");
+            testCase.verifyError(@() run_demo("full", args{:}, IndependentAttempt=wrongMode.OutputDirectory), ...
                 'genderRecognition:PipelineSelection');
             writelines("corrupted", fullfile(retrospective.OutputDirectory, "predictions.mat"));
             invalid = run_demo("complete", args{:}, pipeline{:}, IndependentAttempt=retrospective.OutputDirectory);
