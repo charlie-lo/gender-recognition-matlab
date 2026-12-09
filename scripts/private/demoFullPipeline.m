@@ -165,7 +165,9 @@ for stage = 1:9
                     else
                         if path == ""
                             result = run_independent_testing(options.FinalRun, options.TestingPath, ...
-                                OutputDirectory=fullfile(output, "independent-test"), GeneratePlots=false, Progress=@progress);
+                                OutputDirectory=fullfile(output, "independent-test"), GeneratePlots=false, ...
+                                EvaluationMode="official", ExpectedDatasetSHA256=testDigest, ...
+                                ExpectedManifestSHA256=info.ManifestSHA256, Progress=@progress);
                             path = result.OutputDirectory;
                             m.Stages(stage).Path = path;
                             if strcmp(result.ErrorID, 'genderRecognition:DemoCancelled')

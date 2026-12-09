@@ -131,6 +131,10 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
             testCase.verifyEqual(result.BaselineRun, "");
             testCase.verifyEmpty(dir(fullfile(config.OutputDirectory, "**", "experiment-metadata.json")));
             testCase.verifyEmpty(dir(fullfile(config.OutputDirectory, "**", "model-manifest.json")));
+            [output, restored] = scriptedMenu(config, ["15", "5", "1", "RESTORE", "0", "0"]);
+            testCase.verifySubstring(output, "Result management completed.");
+            testCase.verifyEqual(restored.BaselineRun, config.BaselineRun);
+            testCase.verifyTrue(isfile(fullfile(config.BaselineRun, "experiment-metadata.json")));
         end
 
         function quickUsesSavedArtifactsAndIsDeterministic(testCase)
@@ -200,7 +204,8 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
             config.Verbosity = "summary";
             for k = 1:numel(statuses)
                 attempt = run_independent_testing(testCase.Final, testingPaths(k), ...
-                    EvaluationMode="retrospective", GeneratePlots=false);
+                    EvaluationMode="retrospective", GeneratePlots=false, ...
+                    OutputDirectory=fullfile(testCase.Work, "retrospective-status"));
                 testCase.assertEqual(attempt.Status, statuses(k), attempt.Reason);
                 config.IndependentAttempt = attempt.OutputDirectory;
                 [output, demo] = capturedDemo("independent-status", config);
@@ -277,6 +282,48 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
             selected = run_demo("independent", args{:});
             testCase.verifyEqual(selected.Independent.OutputDirectory, b.OutputDirectory);
             testCase.verifyEqual(selected.Independent.Source, "saved");
+        end
+
+        function batchReuseChecksFingerprintBeforeAmbiguity(testCase)
+            config = testCase.menuOptions("batch-fingerprints");
+            config.FinalRun = testCase.Final;
+            config.TestingPath = fullfile(testCase.Work, "batch-fingerprint-holdout");
+            config.EvaluationMode = "general";
+            copyRun(testCase.Testing, config.TestingPath);
+            image = fullfile(config.TestingPath, "man_1_1.png");
+            args = namedargs2cell(config);
+            first = run_demo("independent", args{:});
+            testCase.assertEqual(first.Independent.Source, "new");
+            changePixel(image);
+            second = run_demo("independent", args{:});
+            testCase.assertEqual(second.Independent.Source, "new");
+            testCase.verifyNotEqual(first.Independent.Metadata.DatasetSHA256, second.Independent.Metadata.DatasetSHA256);
+
+            secondPath = second.Independent.OutputDirectory;
+            corrupt = fullfile(fileparts(secondPath), "attempt-corrupt");
+            copyRun(secondPath, corrupt);
+            writelines("tampered", fullfile(corrupt, "predictions.mat"));
+            before = testCase.fileList();
+            saved = run_demo("independent", args{:});
+            testCase.verifyEqual(saved.Independent.Source, "saved");
+            testCase.verifyEqual(saved.Independent.OutputDirectory, secondPath);
+            testCase.verifyEqual(testCase.fileList(), before);
+
+            forced = run_demo("independent", args{:}, ForceEvaluation=true);
+            testCase.verifyEqual(forced.Independent.Source, "new");
+            testCase.verifyNotEqual(forced.Independent.OutputDirectory, secondPath);
+            testCase.verifyEqual(forced.Independent.Metadata.DatasetSHA256, second.Independent.Metadata.DatasetSHA256);
+            testCase.verifyError(@() run_demo("independent", args{:}), 'genderRecognition:DemoAmbiguousRun');
+
+            changePixel(image);
+            restored = run_demo("independent", args{:});
+            testCase.verifyEqual(restored.Independent.OutputDirectory, first.Independent.OutputDirectory);
+            movefile(config.TestingPath, config.TestingPath + "-offline");
+            before = testCase.fileList();
+            offline = run_demo("independent", args{:}, IndependentAttempt=secondPath);
+            testCase.verifyEqual(offline.Independent.Dataset.Predictions, second.Independent.Dataset.Predictions);
+            testCase.verifyEqual(offline.Independent.Source, "saved");
+            testCase.verifyEqual(testCase.fileList(), before);
         end
 
         function reusesCanonicalPathsAndShowsActualOfflineProvenance(testCase)
@@ -581,7 +628,7 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
             config.NestedRun = testCase.Nested;
             config.FinalRun = testCase.Final;
             config.ImagePicker = @(~, ~) "";
-            [log, tested] = scriptedMenu(config, ["12", "1", "11", "0"]);
+            [log, tested] = scriptedMenu(config, ["12", "1", "1", "11", "0"]);
             testCase.assertTrue(isfield(tested.LastResult, 'Independent'), log);
             testCase.verifyEqual(tested.LastResult.Independent.Status, "complete");
             testCase.verifyEqual(tested.LastResult.Independent.Source, "saved");
@@ -613,6 +660,139 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
             testCase.assertTrue(isfield(figures.LastResult, 'FigureDirectory'), log);
             testCase.verifyTrue(isfile(fullfile(figures.LastResult.FigureDirectory, "baseline", "mean-roc.png")));
             testCase.verifyTrue(isfile(fullfile(figures.LastResult.FigureDirectory, "baseline", "model-complexity.pdf")));
+        end
+
+        function opensTestingDashboardAndReloadsTheSameGeneralScope(testCase)
+            config = testCase.menuOptions("general-testing-dashboard");
+            config.TrainingPath = testCase.Training;
+            config.TestingPath = fullfile(testCase.Work, "dashboard-holdout");
+            copyRun(testCase.Testing, config.TestingPath);
+            config.BaselineRun = testCase.Baseline;
+            config.NestedRun = testCase.Nested;
+            config.FinalRun = testCase.Final;
+            config.ShowFigures = usejava('awt');
+            config.ImagePicker = @(~, ~) "";
+            [log, tested] = scriptedMenu(config, ["12", "2", "1", "0"]);
+            testCase.assertTrue(isfield(tested.LastResult, 'Independent'), log);
+            attempt = tested.LastResult.Independent;
+            testCase.assertEqual(attempt.Status, "complete");
+            testCase.verifyEqual(attempt.Context, "General evaluation");
+            testCase.verifyEqual(attempt.Source, "new");
+            if config.ShowFigures
+                testCase.addTeardown(@() delete(findall(groot, 'Tag', 'gender-recognition-testing-dashboard')));
+                fig = findall(groot, 'Tag', 'gender-recognition-testing-dashboard');
+                testCase.assertNumElements(fig, 1);
+                tabs = findall(fig, 'Tag', 'testing-dashboard-tabs');
+                testCase.verifyEqual(string({tabs.Children.Title}), ...
+                    ["Overview", "Accuracy and AUC", "ROC Curves", "Confusion Matrices", ...
+                    "Inference Time", "Dataset Analysis", "Individual Predictions"]);
+                for tab = tabs.Children.'
+                    tabs.SelectedTab = tab;
+                    drawnow;
+                    testCase.verifyNotEmpty(tab.Children);
+                end
+                tableHandle = findall(fig, 'Tag', 'testing-prediction-table');
+                selector = findall(fig, 'Tag', 'testing-method-filter');
+                filter = findall(fig, 'Tag', 'testing-result-filter');
+                testCase.verifyEqual(height(tableHandle.Data), attempt.NumEvaluationSamples);
+                tableHandle.CellSelectionCallback(tableHandle, struct('Indices', [1 1]));
+                preview = findall(fig, 'Tag', 'testing-image-preview');
+                testCase.verifyNotEmpty(findall(preview, 'Type', 'image'));
+                selector.Value = char(attempt.Records(1).Method);
+                selector.ValueChangedFcn(selector, []);
+                filter.Value = 'incorrect';
+                filter.ValueChangedFcn(filter, []);
+                prediction = attempt.Dataset.Predictions(1);
+                testCase.verifyEqual(tableHandle.Data.Sample, find(prediction.Labels ~= prediction.Predictions));
+                filter.Value = 'correct';
+                filter.ValueChangedFcn(filter, []);
+                testCase.verifyEqual(tableHandle.Data.Sample, find(prediction.Labels == prediction.Predictions));
+                filter.Value = 'disagree';
+                filter.ValueChangedFcn(filter, []);
+                values = [attempt.Dataset.Predictions.Predictions];
+                testCase.verifyEqual(tableHandle.Data.Sample, find(any(values ~= values(:, 1), 2)));
+                movefile(config.TestingPath, config.TestingPath + "-offline");
+                offline = demoPresentation.showTestingDashboard(attempt.OutputDirectory, config.OutputDirectory);
+                rows = findall(offline, 'Tag', 'testing-prediction-table');
+                testCase.verifyEqual(height(rows.Data), attempt.NumEvaluationSamples);
+                movefile(config.TestingPath + "-offline", config.TestingPath);
+            end
+            config.ShowFigures = false;
+            [~, loaded] = scriptedMenu(config, ["12", "2", "1", "14", "1", "0"]);
+            testCase.verifyEqual(loaded.LastResult.Independent.OutputDirectory, attempt.OutputDirectory);
+            testCase.verifyEqual(loaded.LastResult.Independent.Context, "General evaluation");
+            testCase.verifyEqual(loaded.LastResult.Independent.Source, "saved");
+            [log, exported] = scriptedMenu(config, ["13", "4", "0"]);
+            testCase.assertTrue(isfield(exported.LastResult, 'FigureDirectory'), log);
+            testCase.verifyTrue(isfile(fullfile(exported.LastResult.FigureDirectory, "independent", ...
+                "individual-predictions.csv")));
+            inputs = dir(fullfile(config.TestingPath, "*.png"));
+            changePixel(fullfile(inputs(1).folder, inputs(1).name));
+            [log, changed] = scriptedMenu(config, ["12", "2", "1", "0"]);
+            testCase.assertTrue(isfield(changed.LastResult, 'Independent'), log);
+            testCase.verifyEqual(changed.LastResult.Independent.Source, "new");
+            testCase.verifyNotEqual(changed.IndependentAttempt, attempt.OutputDirectory);
+        end
+
+        function completeDemoChecksFingerprintBeforePreferringSelection(testCase)
+            config = testCase.menuOptions("stale-testing-selection");
+            config.BaselineRun = testCase.Baseline;
+            config.NestedRun = testCase.Nested;
+            config.FinalRun = testCase.Final;
+            config.TestingPath = fullfile(testCase.Work, "stale-selection-holdout");
+            config.EvaluationMode = "general";
+            copyRun(testCase.Testing, config.TestingPath);
+            image = fullfile(config.TestingPath, "man_1_1.png");
+            args = namedargs2cell(config);
+            original = run_demo("independent", args{:});
+            originalPath = original.Independent.OutputDirectory;
+            changePixel(image);
+
+            choices = ["12", "2", "1", "14", "0", "14", "0", "0"];
+            index = 0;
+            before = strings(0, 1);
+            stale = "";
+            stopProfiler = onCleanup(@() profile('off'));
+            result = run_demo("menu", args{:}, MenuInput=@nextChoice);
+            info = profile('info');
+            clear stopProfiler
+            testCase.assertNumElements(stale, 1);
+            testCase.verifyEqual(result.LastResult.Independent.OutputDirectory, originalPath);
+            testCase.verifyEqual(result.IndependentAttempt, originalPath);
+            testCase.verifyEqual(result.LastResult.Independent.Context, "General evaluation");
+            testCase.verifyEqual(testCase.fileList(), before);
+            forbidden = ["run_cross_validation", "run_final_training", "run_independent_testing", ...
+                "fitPCA", "fitLDA", "fitPipeline", "selectPipelineConfig", "benchmarkPipelineInference"];
+            testCase.verifyFalse(any(contains(string({info.FunctionTable.FunctionName}), forbidden)));
+
+            explicit = run_demo("complete", args{:}, IndependentAttempt=stale);
+            testCase.verifyEqual(explicit.Independent.OutputDirectory, stale);
+            movefile(config.TestingPath, config.TestingPath + "-offline");
+            offline = run_demo("complete", args{:}, IndependentAttempt=stale);
+            testCase.verifyEqual(offline.Independent.OutputDirectory, stale);
+            testCase.verifyEqual(offline.Independent.Dataset.Predictions, explicit.Independent.Dataset.Predictions);
+            movefile(config.TestingPath + "-offline", config.TestingPath);
+            writelines("tampered", fullfile(stale, "predictions.mat"));
+            invalid = run_demo("complete", args{:}, IndependentAttempt=stale);
+            testCase.verifyEqual(invalid.Independent.Status, "incompatible or invalid saved attempt");
+            testCase.verifyEqual(invalid.Independent.OutputDirectory, "");
+
+            function choice = nextChoice(~)
+                index = index + 1;
+                choice = choices(index);
+                if index == 4
+                    entries = dir(fullfile(fileparts(originalPath), 'attempt-*', 'test-metadata.json'));
+                    stale = setdiff(string({entries.folder}), originalPath);
+                    changePixel(image);
+                    before = testCase.fileList();
+                    profile clear
+                    profile on
+                elseif index == 6
+                    testCase.verifyEqual(testCase.fileList(), before);
+                    copyRun(originalPath, fullfile(fileparts(originalPath), "attempt-same-fingerprint"));
+                    before = testCase.fileList();
+                end
+            end
         end
 
         function frozenRecommendationMustMatchTheModelConfigurations(testCase)
@@ -662,7 +842,7 @@ classdef TestDemoWorkflow < matlab.unittest.TestCase
             [log, result] = scriptedMenu(config, ["11", "12", "2", "0"]);
             testCase.verifyTrue(contains(log, "files, not verified"));
             testCase.verifyTrue(contains(log, "Loaded saved independent evaluation"));
-            testCase.verifyTrue(contains(log, "Independent testing incomplete"));
+            testCase.verifyTrue(contains(log, "General evaluation incomplete"));
             testCase.verifyTrue(contains(log, "Returning to the main menu"));
             testCase.verifyEqual(result.IndependentAttempt, path);
             testCase.verifyEqual(result.LastResult.Independent.Status, "complete");

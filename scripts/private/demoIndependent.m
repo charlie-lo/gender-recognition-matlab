@@ -12,8 +12,8 @@ if ~explicit && strlength(options.TestingPath) > 0
 end
 directory = "";
 metadata = [];
-if discover || explicit
-    [directory, metadata] = selectAttempt(bundle, options, requested);
+if explicit || (discover && ~options.ForceEvaluation)
+    [directory, metadata] = selectAttempt(bundle, options, requested, evaluate);
 end
 if ~isempty(metadata) && string(metadata.Status) == "complete"
     result = completed(directory, source, options.Verbosity);
@@ -23,9 +23,10 @@ end
 if explicit
     status = string(metadata.Status);
 elseif evaluate
-    destination = fullfile(finalInternal.resolvePath(options.OutputDirectory), "independent-test");
+    [~, ~, folder] = finalInternal.testScope(options.EvaluationMode, bundle.Synthetic);
+    destination = fullfile(finalInternal.resolvePath(options.OutputDirectory), folder);
     run = run_independent_testing(bundle.OutputDirectory, requested, ...
-        OutputDirectory=destination, GeneratePlots=false, ...
+        OutputDirectory=destination, GeneratePlots=false, EvaluationMode=options.EvaluationMode, ...
         Progress=@(message) fprintf('%s\n', message));
     directory = run.OutputDirectory;
     if run.Status == "complete"
@@ -43,7 +44,7 @@ else
     end
 end
 if isempty(metadata)
-    context = demoPresentation.independentProvenance(~bundle.Synthetic, []);
+    [~, context] = finalInternal.testScope(options.EvaluationMode, bundle.Synthetic);
 else
     context = attemptContext(metadata);
 end
@@ -69,7 +70,7 @@ switch status
 end
 end
 
-function [directory, metadata] = selectAttempt(bundle, options, requested)
+function [directory, metadata] = selectAttempt(bundle, options, requested, evaluate)
 directory = "";
 metadata = [];
 if strlength(options.IndependentAttempt) > 0
@@ -81,9 +82,9 @@ if strlength(options.IndependentAttempt) > 0
 end
 
 output = finalInternal.resolvePath(options.OutputDirectory);
-parents = unique([fullfile(bundle.OutputDirectory, "independent-test"), ...
-    fullfile(output, "independent-test")]);
-complete = strings(0, 1);
+[~, ~, folder] = finalInternal.testScope(options.EvaluationMode, bundle.Synthetic);
+parents = unique([fullfile(bundle.OutputDirectory, folder), fullfile(output, folder)]);
+complete = struct('Path', {}, 'Metadata', {});
 unavailable = strings(0, 1);
 other = strings(0, 1);
 for parent = parents
@@ -103,9 +104,12 @@ for parent = parents
             continue
         end
         stored = recordedTestingPath(candidate);
+        if string(candidate.EvaluationMode) ~= options.EvaluationMode
+            continue
+        end
         if string(candidate.Status) == "complete"
             if sameTestingPath(stored, requested)
-                complete(end + 1, 1) = string(entry.folder); %#ok<AGROW>
+                complete(end + 1) = struct('Path', string(entry.folder), 'Metadata', candidate); %#ok<AGROW>
             else
                 if strlength(stored) == 0
                     stored = "(testing path not recorded)";
@@ -117,24 +121,33 @@ for parent = parents
         end
     end
 end
-if numel(complete) > 1
-    error('genderRecognition:DemoAmbiguousRun', ...
-        ['Multiple completed independent attempts match the frozen bundle and TestingPath. ' ...
-        'Set IndependentAttempt to one of:\n%s'], ...
-        strjoin(complete, newline));
-elseif isscalar(complete)
-    directory = complete(1);
-elseif ~isempty(other)
+if isempty(complete) && ~isempty(other)
     error('genderRecognition:DemoTestingPathMismatch', ...
         ['No completed attempt for the configured TestingPath (%s). ' ...
         'The frozen bundle has these completed attempts:\n%s\n' ...
         'Set IndependentAttempt to display a saved evaluation, or call ' ...
         'run_independent_testing directly to deliberately evaluate the requested dataset.'], ...
         requested, strjoin(other, newline));
+end
+if evaluate && ~isempty(complete)
+    audit = demoTestingAudit(bundle, requested);
+    % demoTestAttempt already verified the model checksum when it was recorded.
+    matches = arrayfun(@(entry) isfield(entry.Metadata, 'ModelManifestSHA256') && ...
+        matchesTestingDataset(entry.Metadata, entry.Path, audit), complete);
+    complete = complete(matches);
+    if isempty(complete)
+        fprintf('No saved attempt matches the current testing dataset and frozen model manifest.\n');
+    end
+end
+if numel(complete) > 1
+    error('genderRecognition:DemoAmbiguousRun', ...
+        ['Multiple compatible completed independent attempts were found. ' ...
+        'Set IndependentAttempt to one of:\n%s'], strjoin([complete.Path], newline));
+elseif isscalar(complete)
+    directory = complete.Path;
+    metadata = complete.Metadata;
 elseif isscalar(unavailable)
     directory = unavailable(1);
-end
-if strlength(directory) > 0
     metadata = demoTestAttempt(directory, bundle);
 end
 end
@@ -161,12 +174,11 @@ same = stored == requested || (ispc && strcmpi(stored, requested));
 end
 
 function context = attemptContext(metadata)
-retrospective = isfield(metadata, 'EvaluationMode') && string(metadata.EvaluationMode) == "retrospective";
-context = demoPresentation.independentProvenance(~metadata.Synthetic, [], retrospective);
+[~, context] = finalInternal.testScope(string(metadata.EvaluationMode), metadata.Synthetic);
 end
 
 function result = completed(directory, source, verbosity)
-[metadata, records] = demoTestAttempt(directory, []);
+[records, metadata, dataset] = loadIndependentTestRun(directory);
 context = attemptContext(metadata);
 testingPath = recordedTestingPath(metadata);
 assert(strlength(testingPath) > 0, 'genderRecognition:DemoProvenanceUnavailable', ...
@@ -178,8 +190,10 @@ end
 summary = demoPresentation.independentSummary(records);
 if verbosity == "summary"
     fprintf('%s | %s | %d evaluated images\n', context, description, metadata.BatchSize);
+    auc = compose("%.3f", summary.AUC);
+    auc(isnan(summary.AUC)) = "N/A (requires both classes)";
     fprintf('%s\n', strjoin(summary.Method + " " + compose("%.2f%%", summary.AccuracyPct) + ...
-        " / AUC " + compose("%.3f", summary.AUC), " | "));
+        " / AUC " + auc, " | "));
 else
     fprintf('\n%s | %s | complete | %s | frozen revision %s\nLocal attempt: %s\nEvaluated testing directory: %s\n', ...
         context, description, metadata.CompletedUTC, metadata.TrainingRevision, directory, testingPath);
@@ -197,5 +211,6 @@ end
 result = struct('Context', context, 'Status', "complete", 'OutputDirectory', directory, ...
     'Records', records, 'Summary', summary, 'Source', source, 'TestingPath', testingPath, ...
     'TrainingRevision', string(metadata.TrainingRevision), 'CompletedUTC', string(metadata.CompletedUTC), ...
-    'NumEvaluationSamples', metadata.BatchSize, 'OfficialEvaluation', metadata.OfficialEvaluation);
+    'NumEvaluationSamples', metadata.BatchSize, 'OfficialEvaluation', metadata.OfficialEvaluation, ...
+    'Metadata', metadata, 'Dataset', dataset);
 end

@@ -55,20 +55,44 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             testCase.verifyEqual(reused.FigureDirectory, done.FigureDirectory);
             replay = run_demo("menu", args{:}, MenuInput=inputs(["14","2","0"]));
             testCase.verifyEqual(replay.LastResult.Final.ManifestSHA256, done.Final.ManifestSHA256);
-            blockedPaths = {fileparts(which('run_cross_validation')), fileparts(which('run_final_training'))};
             clear cv fit plot
+
+            % Publish later through option 12, then replay in a new MATLAB process.
+            trainingDigest = done.Manifest.Stages(6).Digest;
+            journal = fullfile(done.PipelineDirectory, "pipeline-manifest.json");
+            journalSHA = finalInternal.checksum(journal, true);
+            createHoldout(options.TestingPath);
+            evaluated = run_demo("menu", args{:}, MenuInput=inputs(["12","2","1","0"]));
+            general = evaluated.LastResult.Independent;
+            testCase.assertEqual(general.Status, "complete");
+            testCase.verifyEqual(string(general.Metadata.EvaluationMode), "general");
+            testCase.verifyEqual(general.Metadata.SchemaVersion, 2);
+            testCase.verifyFalse(general.OfficialEvaluation);
+            testCase.verifyEqual(string(general.Metadata.EvaluationSourceSHA256), done.Manifest.SourceDigest);
+            expectedTesting = general.OutputDirectory;
+            blockedNames = ["run_cross_validation", "run_final_training", "fitPCA", "fitLDA", ...
+                "selectPipelineConfig", "run_independent_testing", "benchmarkPipelineInference"];
+            blocked = arrayfun(@(name) blockFunction(root, name), blockedNames, 'UniformOutput', false);
+            blockedPaths = arrayfun(@(name) string(fileparts(which(name))), blockedNames);
+            testCase.verifyFalse(isfolder(fullfile(done.FigureDirectory, "independent")));
 
             % A fresh MATLAB opens option 14 without a saved artifact selector.
             configPath = fullfile(root, "replay.mat");
             expected = done.Final.ManifestSHA256;
-            save(configPath, 'options', 'expected', 'blockedPaths');
+            save(configPath, 'options', 'expected', 'expectedTesting', 'blockedPaths');
             code = sprintf(['cd(''%s''); setup; s=load(''%s''); s.options.ShowFigures=usejava(''awt''); ' ...
                 'a=namedargs2cell(s.options); ' ...
-                'addpath(s.blockedPaths{:},''-begin''); ' ...
+                'paths=cellstr(s.blockedPaths); addpath(paths{:},''-begin''); ' ...
                 'd=run_demo("menu",a{:}, MenuInput=@replayInput); ' ...
                 'assert(d.LastResult.Final.ManifestSHA256==s.expected); ' ...
+                'assert(d.LastResult.Independent.OutputDirectory==s.expectedTesting); ' ...
+                'assert(d.LastResult.PipelineTesting.Status=="Skipped"); ' ...
                 'if usejava(''awt''), h=findall(groot,''Tag'',''gender-recognition-dashboard''); ' ...
-                'assert(isscalar(h) && numel(findall(h,''Type'',''uitab''))==7); close(h); end'], ...
+                'assert(isscalar(h) && numel(findall(h,''Type'',''uitab''))==7); ' ...
+                'tabs=findall(h,''Type'',''uitab''); group=tabs(1).Parent; ' ...
+                'tab=tabs(string({tabs.Title})=="General evaluation"); assert(isscalar(tab)); ' ...
+                'group.SelectedTab=tab; group.SelectionChangedFcn(group,struct(''NewValue'',tab)); ' ...
+                'assert(isempty(findall(tab,''Tag'',''demo-render-error''))); close(h); end'], ...
                 strrep(finalInternal.root(), '''', ''''''), strrep(configPath, '''', ''''''));
             % Pass the command through a script to avoid shell quoting of MATLAB expressions.
             runner = fullfile(root, "restart_check.m");
@@ -83,8 +107,45 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             [status, log] = system(sprintf('"%s" %s -batch "run(''%s'')"', ...
                 fullfile(matlabroot, 'bin', 'matlab'), waitFlag, strrep(runner, '''', '''''')));
             testCase.verifyEqual(status, 0, log);
+            clear blocked
+            testCase.verifyEqual(finalInternal.checksum(journal, true), journalSHA);
+            testCase.verifyEqual(finalInternal.checksum(fullfile(done.Final.OutputDirectory, ...
+                "model-manifest.json"), true), done.Final.ManifestSHA256);
+            testCase.verifyFalse(isfolder(fullfile(done.FigureDirectory, "independent")));
 
-            % Deleted artifacts invalidate a pinned manifest until their original bytes are restored.
+            % A General attempt published inside the bundle must leave Stage 6 verifiable.
+            nestedGeneral = run_independent_testing(done.Final.OutputDirectory, options.TestingPath, ...
+                EvaluationMode="general", GeneratePlots=false);
+            testCase.assertEqual(nestedGeneral.Status, "complete");
+            pipeline = {'PipelineRun', done.PipelineDirectory};
+            ambiguous = run_demo("complete", args{:}, pipeline{:});
+            testCase.verifyEqual(ambiguous.Independent.Status, "selection required");
+            chosen = run_demo("menu", args{:}, pipeline{:}, MenuInput=inputs(["14","2","0"]));
+            testCase.verifyTrue(any(chosen.LastResult.Independent.OutputDirectory == ...
+                [expectedTesting, nestedGeneral.OutputDirectory]));
+            saved = run_demo("complete", args{:}, pipeline{:}, IndependentAttempt=nestedGeneral.OutputDirectory);
+            testCase.verifyEqual(saved.PipelineTesting.Status, "Skipped");
+            testCase.verifyEqual(saved.Final.ManifestSHA256, done.Final.ManifestSHA256);
+            testCase.verifyEqual(finalInternal.checksum(journal, true), journalSHA);
+
+            % Only the new fingerprint is eligible for automatic replay.
+            image = fullfile(options.TestingPath, "man_1_1.png");
+            changePixel(image);
+            retrospective = run_independent_testing(done.Final.OutputDirectory, options.TestingPath, ...
+                EvaluationMode="retrospective", GeneratePlots=false);
+            replay = run_demo("complete", args{:}, pipeline{:});
+            testCase.verifyEqual(replay.Independent.OutputDirectory, retrospective.OutputDirectory);
+            testCase.verifyEqual(replay.Independent.Context, "Retrospective held-out validation");
+            testCase.verifyFalse(replay.Independent.OfficialEvaluation);
+            movefile(options.TestingPath, options.TestingPath + "-offline");
+            offline = run_demo("complete", args{:}, pipeline{:}, IndependentAttempt=expectedTesting);
+            testCase.verifyEqual(offline.Independent.OutputDirectory, expectedTesting);
+            browsed = run_demo("menu", args{:}, pipeline{:}, MenuInput=inputs(["12","4","1","14","0"]));
+            testCase.verifyEqual(browsed.LastResult.Independent.OutputDirectory, browsed.IndependentAttempt);
+            testCase.verifyEqual(browsed.LastResult.Independent.Status, "complete");
+            movefile(options.TestingPath + "-offline", options.TestingPath);
+
+            % Removed and restored training-side artifacts govern manifest validity.
             figures = dir(fullfile(done.FigureDirectory, '**', '*.png'));
             file = fullfile(figures(1).folder, figures(1).name);
             backup = fullfile(root, 'backup.png');
@@ -109,6 +170,9 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             testCase.assertTrue(restored.Changed);
             replay = run_demo("complete", args{:}, PipelineRun=done.PipelineDirectory);
             testCase.verifyEqual(replay.Final.ManifestSHA256, done.Final.ManifestSHA256);
+            testCase.verifyTrue(isfolder(nestedGeneral.OutputDirectory));
+            testCase.verifyEqual(replay.Independent.OutputDirectory, retrospective.OutputDirectory);
+            testCase.verifyEqual(finalInternal.checksum(journal, true), journalSHA);
             % A restore or copy can give an older manifest a newer filesystem timestamp.
             older = java.io.File(char(fullfile(done.PipelineDirectory, 'pipeline-manifest.json')));
             testCase.assertTrue(older.setLastModified(java.lang.System.currentTimeMillis() + int64(60000)));
@@ -120,17 +184,19 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             testCase.verifyNotEqual(rebuilt.PipelineDirectory, done.PipelineDirectory);
             testCase.verifyNotEqual(rebuilt.Manifest.Stages(6).Path, done.Manifest.Stages(6).Path);
             testCase.verifyTrue(isfolder(done.Manifest.Stages(6).Path));
+            mismatched = run_demo("complete", args{:}, PipelineRun=rebuilt.PipelineDirectory, ...
+                IndependentAttempt=retrospective.OutputDirectory);
+            testCase.verifyEqual(mismatched.Independent.Status, "incompatible or invalid saved attempt");
 
-            % A new holdout is evaluated only after revalidating the frozen models.
-            mkdir(options.TestingPath);
-            stream = RandStream('mt19937ar', 'Seed', 291);
-            for label = ["man","woman"]
-                for n = 1:3
-                    imwrite(uint8(randi(stream, 255, [6 6])), fullfile(options.TestingPath, ...
-                        label + "_" + n + "_1.png"));
-                end
-            end
-            tested = run_demo("full", args{:});
+            % A pipeline can reuse the same frozen model after later General publication.
+            tested = run_demo("full", args{:}, FinalRun=done.Final.OutputDirectory);
+            testCase.verifyEqual(tested.Manifest.Stages(6).Digest, trainingDigest);
+            testCase.verifyEqual(tested.Independent.Context, "Synthetic independent testing");
+            testCase.verifyEqual(string(tested.Independent.Metadata.EvaluationMode), "official");
+            officialReplay = run_demo("complete", args{:}, PipelineRun=tested.PipelineDirectory, ...
+                IndependentAttempt=tested.Independent.OutputDirectory);
+            testCase.verifyEqual(officialReplay.Independent.OutputDirectory, tested.Independent.OutputDirectory);
+            testCase.verifyFalse(officialReplay.Independent.OfficialEvaluation);
             testCase.verifyEqual(tested.Independent.Status, "complete");
             testCase.verifyFalse(tested.Independent.OfficialEvaluation); % synthetic scope
             testCase.verifyEqual(tested.Manifest.Stages(6).Status, "Reused");
@@ -142,17 +208,19 @@ classdef TestFullPipeline < matlab.unittest.TestCase
             testCase.verifyEqual(string(reusedTest.Stages(7).Status), "Reused");
             testCase.verifyEqual(string(reusedTest.Stages(7).Path), official.OutputDirectory);
             clear blocker
-            retrospective = run_independent_testing(tested.Final.OutputDirectory, options.TestingPath, ...
-                EvaluationMode="retrospective", GeneratePlots=false);
             testCase.verifyError(@() run_demo("full", args{:}, IndependentAttempt=retrospective.OutputDirectory), ...
+                'genderRecognition:PipelineSelection');
+            writelines("corrupted", fullfile(retrospective.OutputDirectory, "predictions.mat"));
+            invalid = run_demo("complete", args{:}, pipeline{:}, IndependentAttempt=retrospective.OutputDirectory);
+            testCase.verifyEqual(invalid.Independent.Status, "incompatible or invalid saved attempt");
+            writelines("corrupted", fullfile(tested.Independent.OutputDirectory, "predictions.mat"));
+            testCase.verifyError(@() run_demo("complete", args{:}, PipelineRun=tested.PipelineDirectory), ...
                 'genderRecognition:PipelineSelection');
 
             % Changing a pixel in place makes all prior training fingerprints stale.
             files = dir(fullfile(options.TrainingPath, '*.png'));
             image = fullfile(files(1).folder, files(1).name);
-            pixels = imread(image);
-            pixels(1) = bitxor(pixels(1), uint8(1));
-            imwrite(pixels, image);
+            changePixel(image);
             testCase.verifyError(@() run_demo("complete", args{:}, PipelineRun=done.PipelineDirectory), ...
                 'genderRecognition:PipelineSelection');
             blocker = blockFunction(root, "run_cross_validation"); %#ok<NASGU>
@@ -203,6 +271,22 @@ classdef TestFullPipeline < matlab.unittest.TestCase
                 'genderRecognition:DemoDatasetOverlap');
         end
     end
+end
+
+function createHoldout(path)
+mkdir(path);
+stream = RandStream('mt19937ar', 'Seed', 291);
+for label = ["man","woman"]
+    for n = 1:3
+        imwrite(uint8(randi(stream, 255, [6 6])), fullfile(path, label + "_" + n + "_1.png"));
+    end
+end
+end
+
+function changePixel(path)
+pixels = imread(path);
+pixels(1) = bitxor(pixels(1), uint8(1));
+imwrite(pixels, path);
 end
 
 function options = fixtureOptions(root)

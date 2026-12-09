@@ -13,6 +13,7 @@ if isfile(fullfile(path, 'model-manifest.json'))
     folders = replace(string({entries.folder}), filesep, "/") + "/";
     root = replace(string(path), filesep, "/") + "/";
     entries = entries(~startsWith(folders, root + "independent-test/") & ...
+        ~startsWith(folders, root + "general-evaluation/") & ...
         ~startsWith(folders, root + "retrospective-validation/"));
 end
 names = strings(numel(entries), 1);
